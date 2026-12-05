@@ -18,7 +18,7 @@ try {
   await control.click();
   await confirmProjectType(page, 'Wind turbine \\(horizontal');
   await rail.getByRole('button', { name: 'System', exact: true }).click();
-  await page.getByText(/run the\s+rotor in the Rotor section/).waitFor();
+  await page.getByRole('heading', { name: 'Run the rotor first', exact: true }).waitFor();
 
   await rail.getByRole('button', { name: 'Rotor', exact: true }).click();
   await page.getByRole('button', { name: 'Run simulation', exact: true }).click();

@@ -3,7 +3,7 @@ import { request } from '../backend.js';
 import { formatValue } from '../lib/blade.js';
 import LineChart from '../ui/LineChart.jsx';
 import { Metric, Notice, SelectField } from '../ui/controls.jsx';
-import { Group, Notes, NumberInput, PointTable, SectionHeader, SectionLayout } from './sectionKit.jsx';
+import { Group, NeedsVersion, Notes, NumberInput, PointTable, SectionHeader, SectionLayout } from './sectionKit.jsx';
 import { NoiseCharts, SourceTable } from './acousticsKit.jsx';
 
 // Air-propeller project sections: System = requirements (thrust at flight speeds, limits), Power = motor and supply,
@@ -15,7 +15,7 @@ const VIOLET = '#B49CFB';
 const PALETTE = [ORANGE, CYAN, VIOLET, '#46D19A'];
 const ticks = (lo, hi) => [lo, (lo + hi) / 2, hi];
 
-export default function PropellerWorkspace({ context, view = 'system', canonical, airfoil }) {
+export default function PropellerWorkspace({ context, view = 'system', canonical, airfoil, onNavigate }) {
   const simulation = context?.simulation;
   const [record, setRecord] = useState(null);
   const [config, setConfig] = useState(null);
@@ -35,8 +35,7 @@ export default function PropellerWorkspace({ context, view = 'system', canonical
   useEffect(() => { setResults({}); load(); }, [load]);
   const dirty = useMemo(() => record && config && JSON.stringify(record.config) !== JSON.stringify(config), [record, config]);
 
-  if (!simulation) return <div className="mx-auto mt-16 max-w-xl p-6"><Notice tone="info">The requirements and the motor belong to a project version: run
-    the propeller in the Rotor section to create the first version, or open one from the Library.</Notice></div>;
+  if (!simulation) return <NeedsVersion what="The requirements and the motor" rotor="propeller" onNavigate={onNavigate} />;
   if (!config) return <div className="grid flex-1 place-items-center p-8 text-[13px] text-nv-muted">{error || 'Loading the propeller sections…'}</div>;
 
   const set = (group, key, value) => setConfig((c) => ({ ...c, [group]: { ...c[group], [key]: value } }));

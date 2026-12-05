@@ -26,7 +26,7 @@ try {
     await rail.getByRole('button', { name, exact: true }).waitFor();
   }
   assert.equal(await rail.getByRole('button', { name: 'Vehicle', exact: true }).count(), 0);  // same sections for every type
-  await page.getByText('save the project', { exact: false }).waitFor();
+  await page.getByRole('button', { name: 'Go to Rotor', exact: true }).waitFor();  // every section points to the Rotor run that creates the version
 
   // the first run of the propeller creates the project version
   await rail.getByRole('button', { name: 'Rotor', exact: true }).click();

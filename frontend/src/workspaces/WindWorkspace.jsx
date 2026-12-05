@@ -5,7 +5,7 @@ import LineChart from '../ui/LineChart.jsx';
 import { Metric, Notice, Segmented, SelectField } from '../ui/controls.jsx';
 import RunCard from '../shell/RunCard.jsx';
 import RotorViewport from '../ui/RotorViewport.jsx';
-import { Notes, NumberInput, OptimisationCard, SectionHeader, SheetLayout, savedAt } from './sectionKit.jsx';
+import { NeedsVersion, Notes, NumberInput, OptimisationCard, SectionHeader, SheetLayout, savedAt } from './sectionKit.jsx';
 import { NoiseCharts, SourceTable } from './acousticsKit.jsx';
 
 // Wind-turbine project sections (HAWT and VAWT): System = site and turbine, Power = drivetrain, power curve, energy and
@@ -20,7 +20,7 @@ const TURBULENCE = [['A+', 'A+'], ['A', 'A'], ['B', 'B'], ['C', 'C']];
 
 const ticks = (lo, hi) => [lo, (lo + hi) / 2, hi];
 
-export default function WindWorkspace({ context, view = 'system', onOpenWorkflow, onShowWorkflow, onApplied }) {
+export default function WindWorkspace({ context, view = 'system', onOpenWorkflow, onShowWorkflow, onApplied, onNavigate }) {
   const simulation = context?.simulation;
   const spec = simulation?.configuration?.spec;
   const turbine = spec?.kind === 'hawt' || spec?.kind === 'vawt';
@@ -53,8 +53,7 @@ export default function WindWorkspace({ context, view = 'system', onOpenWorkflow
   useEffect(() => { setSite(null); setPower(null); setDynamics(null); setNoise(null); load(); }, [load]);
   const dirty = useMemo(() => record && config && JSON.stringify(record.config) !== JSON.stringify(config), [record, config]);
 
-  if (!simulation) return <div className="mx-auto mt-16 max-w-xl p-6"><Notice tone="info">The site and power data belong to a project version: run the
-    rotor in the Rotor section to create the first version, or open one from the Library.</Notice></div>;
+  if (!simulation) return <NeedsVersion what="The site and power data" onNavigate={onNavigate} />;
   if (!turbine) return <div className="mx-auto mt-16 max-w-xl p-6"><Notice tone="info">This version is not a wind turbine of the rotor engine: open a
     HAWT or VAWT version to define its site, power and control.</Notice></div>;
   if (!config) return <div className="grid flex-1 place-items-center p-8 text-[13px] text-nv-muted">{error || 'Loading the turbine sections…'}</div>;

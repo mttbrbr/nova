@@ -18,7 +18,7 @@ try {
   await control.click();
   await confirmProjectType(page, 'Marine propeller');
   for (const name of ['System', 'Rotor', 'Power', 'Structure', 'Dynamics', 'Acoustics', 'Workflow']) await rail.getByRole('button', { name, exact: true }).waitFor();
-  await page.getByText(/run the propeller\s+in the Rotor section/).waitFor();
+  await page.getByRole('heading', { name: 'Run the propeller first', exact: true }).waitFor();
 
   await rail.getByRole('button', { name: 'Rotor', exact: true }).click();
   await page.getByRole('button', { name: 'Run simulation', exact: true }).click();

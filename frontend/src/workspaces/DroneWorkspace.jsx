@@ -3,7 +3,7 @@ import { request } from '../backend.js';
 import { formatValue } from '../lib/blade.js';
 import LineChart from '../ui/LineChart.jsx';
 import { Button, Metric, Notice, Segmented, SelectField } from '../ui/controls.jsx';
-import { Notes, NumberInput, OptimisationCard, PointTable, SectionHeader, SheetLayout } from './sectionKit.jsx';
+import { NeedsVersion, Notes, NumberInput, OptimisationCard, PointTable, SectionHeader, SheetLayout } from './sectionKit.jsx';
 import DroneViewport, { rotorColor } from '../ui/DroneViewport.jsx';
 import RunCard from '../shell/RunCard.jsx';
 import { NoiseCharts, SourceTable } from './acousticsKit.jsx';
@@ -169,7 +169,7 @@ function campbell(summary) {
       ...modes.map((m, i) => ({ id: `f${i}`, label: i ? undefined : 'frame modes', color: m.in_band ? ORANGE : '#c9ced6', points: [{ x: 0, y: m.frequency_hz }, { x: top, y: m.frequency_hz }] }))]} />;
 }
 
-export default function DroneWorkspace({ context, view: section = 'system', canonical, airfoil, initialVehicle, onOpenPropeller, onOpenWorkflow, onShowWorkflow, onApplied }) {
+export default function DroneWorkspace({ context, view: section = 'system', canonical, airfoil, initialVehicle, onOpenPropeller, onOpenWorkflow, onShowWorkflow, onApplied, onNavigate }) {
   const view = { system: 'vehicle', power: 'propulsion', dynamics: 'control' }[section] || section;
   const simulation = context?.simulation;
   const [record, setRecord] = useState(null);
@@ -203,8 +203,7 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
   useEffect(() => { setPerformance(null); setFlight(null); setAcoustics(null); load(); }, [load]);
 
   const dirty = useMemo(() => record && config && JSON.stringify(record.config) !== JSON.stringify(config), [record, config]);
-  if (!simulation) return <div className="mx-auto mt-16 max-w-xl p-6"><Notice tone="info">The drone data belongs to a project version: save the project
-    (Ctrl+S) to create its first version, or open one from the Library.</Notice></div>;
+  if (!simulation) return <NeedsVersion what="The vehicle, power and control data" rotor="propeller" onNavigate={onNavigate} />;
   if (!config) return <div className="grid flex-1 place-items-center p-8 text-[13px] text-nv-muted">{error || 'Loading the drone…'}</div>;
 
   const set = (group, key, value) => setConfig((c) => ({ ...c, [group]: { ...c[group], [key]: value } }));

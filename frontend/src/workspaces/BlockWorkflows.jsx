@@ -195,7 +195,9 @@ function SettingsCard({ canvas, node, viewport, children }) {
 let kept = null;
 const SUBGRAPH_OUTPUT = (result) => Object.entries(result?.blocks || {}).find(([, b]) => b.status === 'succeeded' && b.outputs?.block_settings);
 
-function BlockEditor({ seed = null, onOpenSettings = null, onApplied = null }) {
+// scope: the project the canvas belongs to ({ type, id }); a kept workflow of another project is not restored.
+// defaultTemplate: the built-in template a new canvas of this project type starts from.
+function BlockEditor({ seed = null, onOpenSettings = null, onApplied = null, scope = null, defaultTemplate = null }) {
   const flow = useReactFlow();
   const viewport = useViewport();
   const canvas = useRef(null);
@@ -232,6 +234,8 @@ function BlockEditor({ seed = null, onOpenSettings = null, onApplied = null }) {
   }, []);
   useEffect(() => {
     if (!catalog || !templates.length) return;
+    const sameProject = !kept?.scope || !scope || (kept.scope.type === scope.type && (!kept.scope.id || !scope.id || kept.scope.id === scope.id));
+    if (kept && !sameProject) kept = null;
     if (kept && kept.nonce === (seed?.nonce ?? null)) {
       load(kept.workflow, kept.record);
       setResult(kept.result); setOrigin(kept.origin);
@@ -241,15 +245,16 @@ function BlockEditor({ seed = null, onOpenSettings = null, onApplied = null }) {
     }
     // A workflow handed over from the design sheet (e.g. "Open as workflow") wins over the default template.
     if (seed?.workflow) { load(seed.workflow); return; }
-    if (!nodes.length) request(`/v1/blocks/templates/${templates[0].id}`).then((w) => load(w)).catch((e) => setError(e.message));
+    const start = templates.find((t) => t.id === defaultTemplate) || templates[0];
+    if (!nodes.length) request(`/v1/blocks/templates/${start.id}`).then((w) => load(w)).catch((e) => setError(e.message));
   }, [catalog, templates, seed?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!message) return undefined; const t = setTimeout(() => setMessage(''), 3500); return () => clearTimeout(t); }, [message]);
 
   const workflow = () => fromFlow(nodes, edges, name, origin);
   useEffect(() => {
     if (!nodes.length) return;
-    kept = { nonce: seed?.nonce ?? null, workflow: fromFlow(nodes, edges, name, origin), record, result, origin, running: progress?.id || null };
-  }, [nodes, edges, name, origin, record, result, progress?.id, seed?.nonce]);
+    kept = { scope: scope && { type: scope.type, id: scope.id }, nonce: seed?.nonce ?? null, workflow: fromFlow(nodes, edges, name, origin), record, result, origin, running: progress?.id || null };
+  }, [nodes, edges, name, origin, record, result, progress?.id, seed?.nonce, scope?.type, scope?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const optimum = SUBGRAPH_OUTPUT(result);
   const applyOptimum = () => act(async () => {
     const [, block] = optimum;

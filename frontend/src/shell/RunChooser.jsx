@@ -6,7 +6,7 @@ import { Button, Notice } from '../ui/controls.jsx';
 // Air propeller: several models — the first selected is the main run, the others
 // run on the same frozen inputs as a comparison. VAWT: one streamtube model.
 // HAWT and marine: BEMT, the only model available today.
-export default function RunChooser({ family, title, methods, vawtMethods, initial, polarsMissing, onCancel, onConfirm }) {
+export default function RunChooser({ family, title, methods, vawtMethods, initial, polarsMissing, onUseDemonstration, onCancel, onConfirm }) {
   const [selected, setSelected] = useState(initial);
   const dialog = useRef(null);
   const cancel = useRef(onCancel);
@@ -32,7 +32,8 @@ export default function RunChooser({ family, title, methods, vawtMethods, initia
     : [id]);
   const ordered = multiple ? [selected[0], ...options.map((o) => o.id).filter((id) => id !== selected[0] && selected.includes(id))].filter(Boolean) : selected;
   const main = ordered[0];
-  const confirm = () => { if (main) onConfirm(ordered); };
+  const blocked = Boolean(polarsMissing && selected.includes('bemt'));
+  const confirm = () => { if (main && !blocked) onConfirm(ordered); };
 
   return createPortal(<div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-6" onMouseDown={(event) => { if (event.target === event.currentTarget) onCancel(); }}>
     <div ref={dialog} role="dialog" aria-modal="true" aria-labelledby="run-chooser-title" className="flex w-[560px] max-w-full flex-col gap-4 rounded-xl border border-nv-edge bg-nv-panel p-6 shadow-2xl shadow-black/50"
@@ -62,12 +63,13 @@ export default function RunChooser({ family, title, methods, vawtMethods, initia
         </select>
       </div>}
       {family !== 'propeller' && <p className="m-0 text-xs leading-relaxed text-nv-muted">Higher-fidelity models (free-vortex wake) are planned.{family === 'hawt' ? ' Aeroelastic OpenFAST cases run from Integrations.' : ''}</p>}
-      {polarsMissing && selected.includes('bemt') && <Notice tone="warn">BEMT needs section polars: select imported or demonstration polars in Analysis first.</Notice>}
+      {blocked && <Notice tone="warn" action={onUseDemonstration && <Button onClick={onUseDemonstration}>Use demonstration polars</Button>}>
+        BEMT needs section polars. Import measured polars in Analysis, or use the synthetic demonstration set (not physically meaningful).</Notice>}
       <div className="flex items-center justify-between border-t border-nv-line pt-4">
         <span className="text-xs text-nv-muted">Saves the simulation, then runs {ordered.map((id) => id.toUpperCase()).join(' + ') || 'nothing'}.</span>
         <span className="flex gap-2">
           <Button onClick={onCancel}>Cancel</Button>
-          <Button variant="primary" disabled={!main} onClick={confirm}>Start run</Button>
+          <Button variant="primary" disabled={!main || blocked} onClick={confirm}>Start run</Button>
         </span>
       </div>
     </div>

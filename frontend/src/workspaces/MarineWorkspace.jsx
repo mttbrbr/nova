@@ -5,7 +5,7 @@ import LineChart from '../ui/LineChart.jsx';
 import { Metric, Notice, Segmented } from '../ui/controls.jsx';
 import RunCard from '../shell/RunCard.jsx';
 import RotorViewport from '../ui/RotorViewport.jsx';
-import { Notes, NumberInput, OptimisationCard, PointTable, SectionHeader, SheetLayout, savedAt } from './sectionKit.jsx';
+import { NeedsVersion, Notes, NumberInput, OptimisationCard, PointTable, SectionHeader, SheetLayout, savedAt } from './sectionKit.jsx';
 
 // Marine project sections: System = hull (resistance, interaction), Power = propulsion and engine, Dynamics = wake field
 // and cavitation. The propeller is the marine rotor of the version (Rotor section).
@@ -32,7 +32,7 @@ function roundAxis(values) {
   return { domain: [start, end], ticks: [start, (start + end) / 2, end] };
 }
 
-export default function MarineWorkspace({ context, view = 'system', onOpenWorkflow, onShowWorkflow, onApplied }) {
+export default function MarineWorkspace({ context, view = 'system', onOpenWorkflow, onShowWorkflow, onApplied, onNavigate }) {
   const simulation = context?.simulation;
   const spec = simulation?.configuration?.spec;
   const [record, setRecord] = useState(null);
@@ -63,8 +63,7 @@ export default function MarineWorkspace({ context, view = 'system', onOpenWorkfl
   useEffect(() => { setPropulsion(null); setWake(null); setNoise(null); load(); }, [load]);
   const dirty = useMemo(() => record && config && JSON.stringify(record.config) !== JSON.stringify(config), [record, config]);
 
-  if (!simulation) return <div className="mx-auto mt-16 max-w-xl p-6"><Notice tone="info">The marine data belongs to a project version: run the propeller
-    in the Rotor section to create the first version, or open one from the Library.</Notice></div>;
+  if (!simulation) return <NeedsVersion what="The hull, propulsion and wake data" rotor="propeller" onNavigate={onNavigate} />;
   if (spec?.kind !== 'marine') return <div className="mx-auto mt-16 max-w-xl p-6"><Notice tone="info">This version is not a marine propeller of the rotor
     engine: open a marine version to define its hull, propulsion and wake.</Notice></div>;
   if (!config) return <div className="grid flex-1 place-items-center p-8 text-[13px] text-nv-muted">{error || 'Loading the marine sections…'}</div>;

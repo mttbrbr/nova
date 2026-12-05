@@ -309,6 +309,8 @@ const EngineeringWorkspace = forwardRef(function EngineeringWorkspace({ inputs, 
   useImperativeHandle(ref, () => ({ execute, openRun: (r) => act(() => openExecution(r)), openProjectById: (id, simulationId) => act(() => openProjectById(id, simulationId)),
     solverComparison: submitSolverComparison, projectId: () => project?.id || null,
     importArchive: (file) => act(() => importArchive(file)), newVersion: () => act(newVersion),
+    // the explicit choice of the synthetic polars, offered where the run would otherwise stop (the run chooser)
+    chooseDemonstrationPolars: () => act(async () => { const asset = await request('/v1/assets/demonstration-polar', { airfoil: inputs.airfoil }); setAssetId(asset.id); await refresh(); }),
     setCorrection: (key, value) => setWorkflow((w) => w && { ...w, nodes: w.nodes.map((n) => n.type === 'analysis' ? { ...n, config: { ...n.config, [key]: value } } : n) }), optimize: executeOptimization, study: submitStudy, snapshot: body, refresh, save: () => act(saveAll), guard: protectDraft, cancel: () => request(`/v1/runs/${activeRun.id}/cancel`, {}),
     setModel: (value) => setWorkflow((w) => w && !w.template ? { ...w, nodes: w.nodes.map((n) => n.type === 'analysis' ? { ...n, config: { ...n.config, model: value } } : n) } : w),
     reset: () => {

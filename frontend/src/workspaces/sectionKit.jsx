@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ChevronDown, ChevronRight, Minus, Play, Plus, Save, Sigma } from 'lucide-react';
+import { ArrowRight, ChevronDown, ChevronRight, Minus, Play, Plus, Save, Sigma } from 'lucide-react';
 import { request } from '../backend.js';
 import { Button, Disclosure, StatusDot } from '../ui/controls.jsx';
 
@@ -19,6 +19,19 @@ export function NumberInput({ label, unit, value, scale = 1, onChange, placehold
       onChange={(e) => setText(e.target.value)}
       onBlur={() => { const t = text.trim(); const n = Number(t); onChange(t === '' ? null : Number.isFinite(n) ? n * scale : value); }} />
     <span className="text-xs">{unit}</span></label>;
+}
+
+// A section opened before the project has a version: the same message on every page, with the way forward as buttons.
+export function NeedsVersion({ what, rotor = 'rotor', onNavigate }) {
+  return <div className="mx-auto mt-16 flex max-w-xl flex-col gap-4 rounded-xl border border-nv-edge bg-nv-panel p-6" role="status">
+    <h2 className="m-0 text-[15px] font-semibold text-nv-ink-strong">Run the {rotor} first</h2>
+    <p className="m-0 text-[13px] leading-relaxed text-nv-muted">{what} belong to a version of the project. The first run of the {rotor} in the
+      Rotor section creates it; then this page opens with its own inputs. A saved project can also be opened from the Library.</p>
+    {onNavigate && <div className="flex gap-2">
+      <Button variant="primary" onClick={() => onNavigate('design')}>Go to Rotor<ArrowRight size={14} aria-hidden="true" /></Button>
+      <Button onClick={() => onNavigate('library')}>Open from Library</Button>
+    </div>}
+  </div>;
 }
 
 export function Group({ title, summary, tone = 'ok', defaultOpen, children }) {

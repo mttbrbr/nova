@@ -6,12 +6,12 @@ import { SECTION_CONTENT } from './WorkspaceRail.jsx';
 // A new project starts by choosing its type: it decides which sections open in the rail and which blocks the
 // workflow proposes. The sections keep the same names across types; their content changes.
 export const PROJECT_TYPES = [
-  { id: 'hawt', label: 'Wind turbine (horizontal axis)', detail: 'Rotor, structure with tower and foundation, control, loads, wind farm.', family: 'hawt' },
-  { id: 'vawt', label: 'Wind turbine (vertical axis)', detail: 'Darrieus and H-rotors: streamtube models.', family: 'vawt' },
-  { id: 'marine', label: 'Marine propeller', detail: 'B-series, hull interaction, cavitation, blade structure.', family: 'marine' },
-  { id: 'propeller', label: 'Air propeller', detail: 'One propeller: geometry, K_T–J performance, blade structure.', family: 'propeller' },
-  { id: 'drone', label: 'Drone', detail: 'Multirotor and coaxial vehicles: start from the vehicle; the propeller is designed inside the project.', family: 'propeller', badge: 'New' },
-  { id: 'workflow', label: 'Free workflow', detail: 'Only the block canvas, without guided sections: for studies that follow no type.', family: 'propeller' },
+  { id: 'hawt', label: 'Wind turbine (horizontal axis)', detail: 'Rotor, structure with tower and foundation, control, loads, wind farm.', family: 'hawt', name: 'New wind turbine', template: 'hawt_rated_design' },
+  { id: 'vawt', label: 'Wind turbine (vertical axis)', detail: 'Darrieus and H-rotors: streamtube models.', family: 'vawt', name: 'New vertical-axis turbine', template: 'vawt_dmst_study' },
+  { id: 'marine', label: 'Marine propeller', detail: 'B-series, hull interaction, cavitation, blade structure.', family: 'marine', name: 'New marine propeller', template: 'marine_self_propulsion' },
+  { id: 'propeller', label: 'Air propeller', detail: 'One propeller: geometry, K_T–J performance, blade structure.', family: 'propeller', name: 'New propeller', template: 'propeller_sweep' },
+  { id: 'drone', label: 'Drone', detail: 'Multirotor and coaxial vehicles: start from the vehicle; the propeller is designed inside the project.', family: 'propeller', badge: 'New', name: 'New drone', template: 'drone_quad_performance' },
+  { id: 'workflow', label: 'Free workflow', detail: 'Only the block canvas, without guided sections: for studies that follow no type.', family: 'propeller', name: 'New workflow', template: 'propeller_sweep' },
 ];
 
 export const DRONE_VEHICLES = [['quad_x', 'Multirotor'], ['x8', 'Coaxial (X8)'], ['y6', 'Coaxial (Y6)'], ['single', 'Thrust unit only']];
@@ -34,7 +34,7 @@ export default function ProjectTypeChooser({ initial = 'propeller', onCancel, on
       <div>
         <h2 id="project-type-title" className="m-0 text-lg font-semibold text-nv-ink-strong">What are you designing?</h2>
         <p className="m-0 mt-1 text-[13px] text-nv-muted">Every project has the same sections in the same order — System · Rotor · Power · Structure ·
-          Dynamics · Workflow — and the type decides what they hold and which blocks the workflow proposes.</p>
+          Dynamics · Acoustics · Workflow — and the type decides what they hold and which blocks the workflow proposes.</p>
       </div>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {PROJECT_TYPES.map((t) => <button key={t.id} type="button" aria-pressed={type === t.id} onClick={() => setType(t.id)}
@@ -43,7 +43,8 @@ export default function ProjectTypeChooser({ initial = 'propeller', onCancel, on
           <span className="flex items-center justify-between gap-2 text-[14px] font-medium text-nv-ink-strong">{t.label}
             {t.badge && <span className="rounded bg-nv-accent px-1.5 py-0.5 text-[10.5px] font-semibold text-nv-canvas">{t.badge}</span>}</span>
           <span className="text-[12.5px] leading-snug text-nv-muted">{t.detail}</span>
-          <span className="font-mono text-[11.5px] leading-relaxed text-nv-reference">{['system', 'power', 'dynamics'].map((k) => SECTION_CONTENT[t.id][k]).join(' · ')}</span>
+          <span className="font-mono text-[11.5px] leading-relaxed text-nv-reference">{t.id === 'workflow' ? 'Block canvas · templates · optimisers'
+            : ['system', 'power', 'dynamics'].map((k) => SECTION_CONTENT[t.id][k]).join(' · ')}</span>
         </button>)}
       </div>
       {type === 'drone' && <div className="flex flex-col gap-2">

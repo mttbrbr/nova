@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Activity, Play, Save } from 'lucide-react';
+import { NeedsVersion } from './sectionKit.jsx';
 import { request } from '../backend.js';
 import { formatValue, niceTicks } from '../lib/blade.js';
 import LineChart from '../ui/LineChart.jsx';
@@ -170,7 +171,7 @@ function ModeTable({ modal }) {
       <td className="p-2 text-right font-mono">{m.nodes ?? '—'}</td></tr>)}</tbody></table>;
 }
 
-export default function StructureWorkspace({ context }) {
+export default function StructureWorkspace({ context, onNavigate }) {
   const simulation = context?.simulation;
   const spec = simulation?.configuration?.spec;
   const supported = simulation?.kind === 'rotor' && ['hawt', 'propeller', 'marine'].includes(spec?.kind);
@@ -206,7 +207,7 @@ export default function StructureWorkspace({ context }) {
   useEffect(() => { load(); }, [load]);
   useEffect(() => { if (!aeroRuns.some((r) => r.id === aeroId)) setAeroId(aeroRuns[0]?.id || ''); }, [aeroRuns, aeroId]);
 
-  if (!simulation) return <div className="grid flex-1 place-items-center p-8 text-[13px] text-nv-muted">Open a project version from the Library to define its structure.</div>;
+  if (!simulation) return <NeedsVersion what="The structure" onNavigate={onNavigate} />;
   if (!supported) return <div className="mx-auto mt-16 max-w-xl p-6"><Notice tone="info">The Structure workspace covers rotors of the rotor engine (HAWT and marine propellers, and propellers set up there).
     The air-propeller design pipeline does not provide a rotor specification to it yet.</Notice></div>;
   if (!config) return <div className="grid flex-1 place-items-center p-8 text-[13px] text-nv-muted">{error || 'Loading the structure…'}</div>;

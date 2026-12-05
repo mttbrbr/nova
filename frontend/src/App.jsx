@@ -470,7 +470,7 @@ function App() {
     if (projectId) await workbench.current.openProjectById(projectId, out.simulation_id);
     if (out.origin?.view) go(out.origin.view);
   };
-  const sectionLinks = { onOpenWorkflow: openWorkflow, onShowWorkflow: () => go('workflow'), onApplied: appliedOptimum };
+  const sectionLinks = { onOpenWorkflow: openWorkflow, onShowWorkflow: () => go('workflow'), onApplied: appliedOptimum, onNavigate: go };
   const chooseModel = (value) => { setModel(value); workbench.current?.setModel(value); };
   const resetProject = async () => {
     if (!await workbench.current?.guard()) return false;
@@ -485,6 +485,7 @@ function App() {
     if (!await resetProject()) return;
     const chosen = PROJECT_TYPES.find((t) => t.id === type);
     chooseFamily(chosen.family);
+    set('project_name', chosen.name);
     setProjectType(type); pendingType.current = type;
     setDroneVehicle(type === 'drone' ? vehicle : null);
     if (type === 'drone' || type === 'marine') setPhase('system');
@@ -698,11 +699,12 @@ function App() {
   })} />;
   // an external simulation (PyWake, OpenFAST) keeps its case editor in the Workflow section; the others use the block canvas
   else if (phase === 'workflow' && ['pywake', 'openfast'].includes(workspaceContext?.kind)) body = <div ref={slotRef('graph')} className="flex min-h-0 flex-1 flex-col overflow-auto" />;
-  else if (phase === 'workflow') body = <BlockWorkflows seed={blockSeed} onOpenSettings={() => go('settings')} onApplied={appliedOptimum} />;
+  else if (phase === 'workflow') body = <BlockWorkflows seed={blockSeed} scope={{ type: projectType, id: activeProjectId || null }}
+    defaultTemplate={PROJECT_TYPES.find((t) => t.id === projectType)?.template} onOpenSettings={() => go('settings')} onApplied={appliedOptimum} />;
   else if (phase === 'structure' && projectType === 'drone') body = <DroneWorkspace key={workspaceContext?.simulation?.id || 'none'} context={workspaceContext}
     view="structure" canonical={canonical || workspaceContext?.geometry} airfoil={inputs.airfoil} initialVehicle={droneVehicle} onOpenPropeller={() => go('design')}
     {...sectionLinks} />;
-  else if (phase === 'structure') body = <StructureWorkspace context={workspaceContext} />;
+  else if (phase === 'structure') body = <StructureWorkspace context={workspaceContext} onNavigate={go} />;
   else if (SECTION_PHASES.includes(phase) && projectType === 'drone') body = <DroneWorkspace key={workspaceContext?.simulation?.id || 'none'} context={workspaceContext}
     view={phase} canonical={canonical || workspaceContext?.geometry} airfoil={inputs.airfoil} initialVehicle={droneVehicle} onOpenPropeller={() => go('design')}
     {...sectionLinks} />;
@@ -711,7 +713,7 @@ function App() {
   else if (SECTION_PHASES.includes(phase) && (projectType === 'hawt' || (projectType === 'vawt' && phase !== 'acoustics'))) body = <WindWorkspace key={workspaceContext?.simulation?.id || 'none'}
     context={workspaceContext} view={phase} {...sectionLinks} />;
   else if (SECTION_PHASES.includes(phase) && projectType === 'propeller') body = <PropellerWorkspace key={workspaceContext?.simulation?.id || 'none'}
-    context={workspaceContext} view={phase} canonical={canonical || workspaceContext?.geometry} airfoil={inputs.airfoil} />;
+    context={workspaceContext} view={phase} canonical={canonical || workspaceContext?.geometry} airfoil={inputs.airfoil} onNavigate={go} />;
   else if (SECTION_PHASES.includes(phase)) body = <SectionNote projectType={projectType} section={phase}
     onOpenTemplate={(id) => backendRequest(`/v1/blocks/templates/${id}`).then(openWorkflow).catch((e) => setError(e.message))} />;
   else if (phase === 'studies') body = <StudiesWorkspace projectId={activeProjectId} projectControls={workbench} methods={computationalMethods} studyRequest={studyRequest}
@@ -757,6 +759,7 @@ function App() {
       methods={(computationalMethods.length ? computationalMethods : [{ id: 'bemt', name: 'BEMT', fidelity: 'preliminary' }, { id: 'llt', name: 'LLT', fidelity: 'preliminary' },
         { id: 'vlm', name: 'VLM', fidelity: 'experimental' }, { id: 'bem', name: 'BEM', fidelity: 'experimental' }]).filter((m) => m.role !== 'sizing_reference' && m.id !== 'actuator_disk')}
       vawtMethods={rotorCatalog?.vawt_methods || []} polarsMissing={rotorFamily === 'propeller' && !workspaceContext?.selectedAsset}
+      onUseDemonstration={() => workbench.current?.chooseDemonstrationPolars()}
       initial={rotorFamily === 'propeller' ? [model, ...compareModels.filter((id) => id !== model)] : rotorFamily === 'vawt' ? [rotorSpec?.method] : ['bemt']}
       onCancel={() => setRunChooser(false)} onConfirm={confirmRun} />}
     <div className="pointer-events-none fixed bottom-4 left-4 z-50 flex w-[min(440px,calc(100vw-32px))] flex-col gap-2 md:left-[72px]">
