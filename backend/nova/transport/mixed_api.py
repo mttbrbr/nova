@@ -67,6 +67,19 @@ def projects():
     return library.list_records('project')
 
 
+def inferred_type(item, own, drones):
+    """The stored project type, or for a project saved before it was kept: drone when it has a drone configuration,
+    else the kind of its rotor, else propeller for native propeller simulations (None when nothing tells)."""
+    if item.get('project_type'):
+        return item['project_type']
+    if item['id'] in drones:
+        return 'drone'
+    rotor = next((kind for s in own if s.get('kind') == 'rotor'
+                  for kind in [((s.get('configuration') or {}).get('spec') or {}).get('kind')]
+                  if kind in ('hawt', 'vawt', 'marine', 'propeller')), None)
+    return rotor or ('propeller' if any(s.get('kind', 'propeller') == 'propeller' for s in own) else None)
+
+
 @router.get('/project-index')
 def project_index():
     """Lightweight summaries for searching and listing many projects."""
@@ -76,6 +89,7 @@ def project_index():
     for item in library.list_records('run'):
         if item.get('project_id'):
             runs.setdefault(item['project_id'], []).append(item)
+    drones = {r.get('project_id') for r in library.list_records('drone')}
     rows = []
     for item in library.list_records('project'):
         own = simulations.get(item['id'], [])
@@ -83,15 +97,22 @@ def project_index():
         native = [s for s in own if s.get('kind', 'propeller') == 'propeller']
         models = sorted({n.get('config', {}).get('model', 'bemt') for s in native for n in s['workflow']['nodes'] if n['type'] == 'analysis'})
         finished = sorted((r for r in executed if r.get('state') == 'succeeded' and not r.get('study') and not r.get('comparison')
-                           and ((r.get('result') or {}).get('analyses'))), key=lambda r: r.get('finished_at') or r.get('created_at') or '', reverse=True)
+                           and ((r.get('result') or {}).get('analyses') or (r.get('result') or {}).get('kind') == 'rotor')),
+                          key=lambda r: r.get('finished_at') or r.get('updated_at') or r.get('created_at') or '', reverse=True)
         native_runs = sorted((r for r in executed if not r.get('study') and not r.get('comparison') and not r.get('optimization')),
                              key=lambda r: r.get('created_at') or '', reverse=True)
         last = None
         if finished:
-            analysis = finished[0]['result']['analyses'][0]
-            last = {'run_id': finished[0]['id'], 'simulation_name': finished[0].get('simulation_name'), 'model': analysis.get('model'),
-                    'thrust_n': (analysis.get('performance') or {}).get('thrust_n'), 'finished_at': finished[0].get('finished_at')}
+            result = finished[0]['result']
+            # a rotor run (wind, marine, propeller of the rotor engine) or a native propeller workflow run
+            analysis = result['analysis'] if result.get('kind') == 'rotor' else result['analyses'][0]
+            performance = analysis.get('performance') or {}
+            last = {'run_id': finished[0]['id'], 'simulation_name': finished[0].get('simulation_name'),
+                    'model': analysis.get('method') if result.get('kind') == 'rotor' else analysis.get('model'),
+                    'thrust_n': performance.get('thrust_n'), 'power_w': performance.get('power_w'),
+                    'finished_at': finished[0].get('finished_at') or finished[0].get('updated_at')}
         rows.append({'id': item['id'], 'name': item['name'], 'revision': item['revision'], 'updated_at': item.get('updated_at'),
+                     'project_type': inferred_type(item, own, drones),
                      'simulations': len(own), 'kinds': sorted({s.get('kind', 'propeller') for s in own}), 'models': models,
                      'airfoils': sorted({s['inputs'].get('airfoil') for s in native if s.get('inputs')}),
                      'simulation_list': [{'id': s['id'], 'name': s['name'], 'kind': s.get('kind', 'propeller')} for s in own], 'runs': len(executed),

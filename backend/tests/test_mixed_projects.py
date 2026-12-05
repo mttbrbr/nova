@@ -113,6 +113,8 @@ class MixedProjectTests(unittest.TestCase):
         typed_project = self.post('/api/v2/projects', {'name': 'Quad', 'project_type': 'drone'})
         renamed = self.post('/api/v2/projects', {'name': 'Quad 2', 'id': typed_project['id'], 'expected_revision': typed_project['revision']})
         self.assertEqual(renamed['project_type'], 'drone')  # a save without the type keeps the stored one
+        listed = {row['id']: row['project_type'] for row in self.client.get('/api/v2/project-index').json()}
+        self.assertEqual(listed[typed_project['id']], 'drone')
         self.assertEqual(self.client.post('/api/v2/projects', json={'name': 'Boat', 'project_type': 'boat'}).status_code, 422)
         archive = self.client.get(f"/api/v2/projects/{typed_project['id']}/archive")
         self.assertEqual(archive.status_code, 200, archive.text)

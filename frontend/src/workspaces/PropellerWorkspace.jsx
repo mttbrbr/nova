@@ -3,8 +3,9 @@ import { request } from '../backend.js';
 import { formatValue } from '../lib/blade.js';
 import LineChart from '../ui/LineChart.jsx';
 import { Metric, Notice, SelectField } from '../ui/controls.jsx';
-import { Group, NeedsVersion, Notes, NumberInput, PointTable, ReadyCard, SectionHeader, SectionLayout, useAutoRun } from './sectionKit.jsx';
+import { Group, NeedsVersion, Notes, NumberInput, PointTable, ReadyCard, SectionHeader, SectionLayout, configKey, useAutoRun } from './sectionKit.jsx';
 import { NoiseCharts, SourceTable } from './acousticsKit.jsx';
+import { announceSectionRun } from '../shell/useSectionStatus.js';
 
 // Air-propeller project sections: System = requirements (thrust at flight speeds, limits), Power = motor and supply,
 // Dynamics = installation (flow at an angle to the shaft), Acoustics = its noise (same run). The blade is the one of the Rotor section.
@@ -33,7 +34,7 @@ export default function PropellerWorkspace({ context, view = 'system', canonical
     } catch (e) { setError(e.message); }
   }, [simulation?.id]);
   useEffect(() => { setResults({}); load(); }, [load]);
-  const dirty = useMemo(() => record && config && JSON.stringify(record.config) !== JSON.stringify(config), [record, config]);
+  const dirty = useMemo(() => record && config && configKey(record.config) !== configKey(config), [record, config]);
   // the requirements check answers in about a second and follows every change; the motor map and the installation take a
   // few seconds: computed when the page opens without a result
   const current = { system: 'requirements', power: 'motor', dynamics: 'installation', acoustics: 'installation' }[view];
@@ -61,6 +62,7 @@ export default function PropellerWorkspace({ context, view = 'system', canonical
       const body = { config, canonical: canonical?.stations?.length ? canonical : null, airfoil };
       const out = await request(`/v2/simulations/${simulation.id}/propeller/${run}`, body);
       setResults((r) => ({ ...r, [run]: out }));
+      announceSectionRun();
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   };
   actRef.current = act;

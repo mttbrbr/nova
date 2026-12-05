@@ -23,8 +23,6 @@ export const SECTION_CONTENT = {
     dynamics: 'Installation and inflow', acoustics: 'Propeller noise: tones and broadband' },
   drone: { system: 'Vehicle: layout, masses, performance', design: 'Propeller design and analysis', power: 'Motor and battery',
     structure: 'Frame: arm and body modes against the rotor bands', dynamics: 'Flight control', acoustics: 'Vehicle noise in hover and forward flight' },
-  workflow: { system: 'Not used in a free workflow', design: 'Rotor design and analysis', power: 'Not used in a free workflow',
-    structure: 'Structure of the open version', dynamics: 'Not used in a free workflow', acoustics: 'Not used in a free workflow' },
 };
 const SHARED = [
   { id: 'comparisons', label: 'Comparisons', icon: GitCompareArrows, detail: 'Compare runs across projects' },
@@ -43,17 +41,22 @@ export const workspaces = workspacesFor('propeller');
 
 // Each place has its name under the icon (an icon alone left Structure and Dynamics to be guessed); what the section holds
 // for this project type is the tooltip. On narrow screens the rail is a scrolling row on top.
-export default function WorkspaceRail({ workspace, onSelect, projectType }) {
+// status: which sections have a result for the open version (green dot) and which not yet (grey); null without a version.
+export default function WorkspaceRail({ workspace, onSelect, projectType, status = null }) {
   const items = workspacesFor(projectType);
+  const dotted = (item) => Boolean(status) && item.id !== 'workflow' && SECTIONS.includes(item.id);
   return <nav aria-label="Workspaces" className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-nv-line px-2 py-1 md:w-[84px] md:flex-col md:gap-0.5 md:overflow-y-auto md:overflow-x-visible md:border-b-0 md:border-r md:px-0 md:py-2.5">
     {items.map((item, index) => {
       const active = workspace === item.id;
       const Icon = item.icon;
       return <span key={item.id} className={`${item.id === 'settings' ? 'md:mt-auto' : ''} ${index === SECTIONS.length ? 'md:mt-1.5 md:border-t md:border-nv-line md:pt-1.5' : ''}`}>
-        <button type="button" title={item.detail} aria-current={active ? 'page' : undefined} onClick={() => onSelect(item.id)}
+        <button type="button" title={dotted(item) ? `${item.detail} · ${status[item.id] ? 'computed for this version' : 'not run yet'}` : item.detail} aria-current={active ? 'page' : undefined} onClick={() => onSelect(item.id)}
           className={`flex h-[50px] w-[72px] shrink-0 flex-col items-center justify-center gap-1 rounded-lg text-[11px] leading-none transition ${active
             ? 'bg-nv-hover font-semibold text-nv-accent' : 'text-nv-reference hover:bg-nv-hover hover:text-nv-ink-strong'}`}>
-          <Icon size={19} strokeWidth={1.7} aria-hidden="true" />{item.label}</button>
+          <span className="relative inline-flex"><Icon size={19} strokeWidth={1.7} aria-hidden="true" />
+            {dotted(item) && <span aria-hidden="true"
+              className={`absolute -right-1.5 -top-0.5 h-[7px] w-[7px] rounded-full border-[1.5px] border-nv-canvas ${status[item.id] ? 'bg-nv-ok' : 'bg-nv-edge-strong'}`} />}</span>
+          {item.label}</button>
       </span>;
     })}
   </nav>;

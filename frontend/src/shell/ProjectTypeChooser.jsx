@@ -11,8 +11,19 @@ export const PROJECT_TYPES = [
   { id: 'marine', short: 'Marine propeller', label: 'Marine propeller', detail: 'B-series, hull interaction, cavitation, blade structure.', family: 'marine', name: 'New marine propeller', template: 'marine_self_propulsion' },
   { id: 'propeller', short: 'Air propeller', label: 'Air propeller', detail: 'One propeller: geometry, K_T–J performance, blade structure.', family: 'propeller', name: 'New propeller', template: 'propeller_sweep' },
   { id: 'drone', short: 'Drone', label: 'Drone', detail: 'Multirotor and coaxial vehicles: start from the vehicle; the propeller is designed inside the project.', family: 'propeller', badge: 'New', name: 'New drone', template: 'drone_quad_performance' },
-  { id: 'workflow', short: 'Free workflow', label: 'Free workflow', detail: 'Only the block canvas, without guided sections: for studies that follow no type.', family: 'propeller', name: 'New workflow', template: 'propeller_sweep' },
+  { id: 'workflow', short: 'Free workflow', label: 'Free workflow', detail: 'The block canvas first, for studies that follow no type; the other sections follow the rotor you design.', family: 'propeller', name: 'New workflow', template: 'propeller_sweep' },
 ];
+
+// The type is saved with the project (project_type); this browser keeps a copy for projects saved before that.
+const PROJECT_TYPES_KEY = 'nova.projectTypes';
+export function readProjectTypes() {
+  try { return JSON.parse(localStorage.getItem(PROJECT_TYPES_KEY) || '{}') || {}; } catch { return {}; }
+}
+export function writeProjectType(id, type) {
+  try { localStorage.setItem(PROJECT_TYPES_KEY, JSON.stringify({ ...readProjectTypes(), [id]: type })); } catch { /* storage unavailable */ }
+}
+// A Library row's type: the saved one (or the one the backend infers), else this browser's note.
+export const projectTypeOf = (row) => PROJECT_TYPES.find((t) => t.id === (row?.project_type || readProjectTypes()[row?.id]));
 
 export const DRONE_VEHICLES = [['quad_x', 'Multirotor'], ['x8', 'Coaxial (X8)'], ['y6', 'Coaxial (Y6)'], ['single', 'Thrust unit only']];
 

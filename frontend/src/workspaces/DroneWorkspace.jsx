@@ -3,10 +3,11 @@ import { request } from '../backend.js';
 import { formatValue } from '../lib/blade.js';
 import LineChart from '../ui/LineChart.jsx';
 import { Button, Metric, Notice, Segmented, SelectField } from '../ui/controls.jsx';
-import { NeedsVersion, Notes, NumberInput, OptimisationCard, PointTable, ReadyCard, SectionHeader, SheetLayout, useAutoRun } from './sectionKit.jsx';
+import { NeedsVersion, Notes, NumberInput, OptimisationCard, PointTable, ReadyCard, SectionHeader, SheetLayout, configKey, useAutoRun } from './sectionKit.jsx';
 import DroneViewport, { rotorColor } from '../ui/DroneViewport.jsx';
 import RunCard from '../shell/RunCard.jsx';
 import { NoiseCharts, SourceTable } from './acousticsKit.jsx';
+import { announceSectionRun } from '../shell/useSectionStatus.js';
 
 // Drone project sections (Vehicle, Propulsion, Control): the drone record of the open version, its performance
 // and its closed-loop flight. The propeller is the one of the Propeller (Design) section, or a parametric one.
@@ -196,7 +197,7 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
       const keep = (saved) => (current) => current || saved?.result || null;  // a run finished meanwhile wins
       setPerformance(keep(runs.performance)); setFlight(keep(runs.flight)); setAcoustics(keep(runs.acoustics));
       setOptimisation(runs.optimisation || null);
-      setRanWith((w) => ({ ...Object.fromEntries(Object.entries(runs).map(([k, r]) => [k, JSON.stringify(r.config)])), ...w }));
+      setRanWith((w) => ({ ...Object.fromEntries(Object.entries(runs).map(([k, r]) => [k, configKey(r.config)])), ...w }));
       // a new drone project starts from the vehicle type chosen when it was created
       setConfig(stored.revision == null && initialVehicle
         ? { ...stored.config, vehicle: { ...stored.config.vehicle, configuration: initialVehicle } } : stored.config);
@@ -204,7 +205,7 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
   }, [simulation?.id, initialVehicle]);
   useEffect(() => { setPerformance(null); setFlight(null); setAcoustics(null); load(); }, [load]);
 
-  const dirty = useMemo(() => record && config && JSON.stringify(record.config) !== JSON.stringify(config), [record, config]);
+  const dirty = useMemo(() => record && config && configKey(record.config) !== configKey(config), [record, config]);
   // every drone run takes a few seconds: a missing result is computed when the page opens, later changes wait for the button
   const current = view === 'control' ? 'flight' : view === 'acoustics' ? 'acoustics' : 'performance';
   const canRun = view !== 'structure' || Boolean(config?.vehicle?.arm_tube);
@@ -232,11 +233,12 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
       if (kind === 'acoustics') setAcoustics(await request(`/v2/simulations/${simulation.id}/drone/acoustics`, body));
       else if (kind === 'flight') setFlight(await request(`/v2/simulations/${simulation.id}/drone/flight`, { ...body, compare }));
       else setPerformance(await request(`/v2/simulations/${simulation.id}/drone/performance`, body));
-      setRanWith((w) => ({ ...w, [kind]: JSON.stringify(config) }));
+      setRanWith((w) => ({ ...w, [kind]: configKey(config) }));
+      announceSectionRun();
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   };
   actRef.current = act;
-  const outdated = (kind, result) => Boolean(result) && ranWith[kind] != null && ranWith[kind] !== JSON.stringify(config);
+  const outdated = (kind, result) => Boolean(result) && ranWith[kind] != null && ranWith[kind] !== configKey(config);
 
   const exportGazebo = async () => {
     setBusy(true); setError('');

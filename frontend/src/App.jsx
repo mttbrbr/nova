@@ -9,7 +9,7 @@ import MarineWorkspace from './workspaces/MarineWorkspace.jsx';
 import WindWorkspace from './workspaces/WindWorkspace.jsx';
 import PropellerWorkspace from './workspaces/PropellerWorkspace.jsx';
 import SectionNote from './workspaces/SectionNote.jsx';
-import ProjectTypeChooser, { PROJECT_TYPES } from './shell/ProjectTypeChooser.jsx';
+import ProjectTypeChooser, { PROJECT_TYPES, readProjectTypes, writeProjectType } from './shell/ProjectTypeChooser.jsx';
 import { toggleFullscreen } from './lib/fullscreen.js';
 import SettingsWorkspace from './workspaces/SettingsWorkspace.jsx';
 import IntegrationsWorkspace from './workspaces/IntegrationsWorkspace.jsx';
@@ -25,6 +25,7 @@ import { Button, Notice } from './ui/controls.jsx';
 import { request as backendRequest } from './backend.js';
 import useExecutionMonitor from './useExecutionMonitor.js';
 import AppHeader, { stages } from './shell/AppHeader.jsx';
+import useSectionStatus from './shell/useSectionStatus.js';
 import WorkspaceRail from './shell/WorkspaceRail.jsx';
 import { SheetStage } from './shell/StageLayout.jsx';
 import SizingStage from './stages/SizingStage.jsx';
@@ -69,13 +70,6 @@ async function post(endpoint, body) {
 
 // The System, Power and Dynamics sections: their own pages for drone and marine projects, a note for the others.
 const SECTION_PHASES = ['system', 'power', 'dynamics', 'acoustics'];
-const PROJECT_TYPES_KEY = 'nova.projectTypes';
-function readProjectTypes() {
-  try { return JSON.parse(localStorage.getItem(PROJECT_TYPES_KEY) || '{}') || {}; } catch { return {}; }
-}
-function writeProjectType(id, type) {
-  try { localStorage.setItem(PROJECT_TYPES_KEY, JSON.stringify({ ...readProjectTypes(), [id]: type })); } catch { /* storage unavailable */ }
-}
 
 function App() {
   const [phase, setPhase] = useState('library');
@@ -509,6 +503,11 @@ function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeProjectId]);
 
+  // A free-workflow project has no type of its own: its sections are those of the rotor of the open version
+  // (a HAWT workflow gets the wind pages), so none of the seven common sections is left empty.
+  const sectionType = projectType === 'workflow' ? rotorFamily : projectType;
+  const sectionStatus = useSectionStatus({ simulationId: workspaceContext?.simulation?.id, projectType: sectionType,
+    rotorRun: Boolean(workspaceContext?.simulationLocked), phase });
   useExecutionMonitor(studyExecution, setStudyExecution, setError);
   useExecutionMonitor(externalExecution, setExternalExecution, setError);
 
@@ -707,20 +706,20 @@ function App() {
   else if (phase === 'workflow' && ['pywake', 'openfast'].includes(workspaceContext?.kind)) body = <div ref={slotRef('graph')} className="flex min-h-0 flex-1 flex-col overflow-auto" />;
   else if (phase === 'workflow') body = <BlockWorkflows seed={blockSeed} scope={{ type: projectType, id: activeProjectId || null }}
     defaultTemplate={PROJECT_TYPES.find((t) => t.id === projectType)?.template} onOpenSettings={() => go('settings')} onApplied={appliedOptimum} />;
-  else if (phase === 'structure' && projectType === 'drone') body = <DroneWorkspace key={workspaceContext?.simulation?.id || 'none'} context={workspaceContext}
+  else if (phase === 'structure' && sectionType === 'drone') body = <DroneWorkspace key={workspaceContext?.simulation?.id || 'none'} context={workspaceContext}
     view="structure" canonical={canonical || workspaceContext?.geometry} airfoil={inputs.airfoil} initialVehicle={droneVehicle} onOpenPropeller={() => go('design')}
     {...sectionLinks} />;
   else if (phase === 'structure') body = <StructureWorkspace context={workspaceContext} onNavigate={go} />;
-  else if (SECTION_PHASES.includes(phase) && projectType === 'drone') body = <DroneWorkspace key={workspaceContext?.simulation?.id || 'none'} context={workspaceContext}
+  else if (SECTION_PHASES.includes(phase) && sectionType === 'drone') body = <DroneWorkspace key={workspaceContext?.simulation?.id || 'none'} context={workspaceContext}
     view={phase} canonical={canonical || workspaceContext?.geometry} airfoil={inputs.airfoil} initialVehicle={droneVehicle} onOpenPropeller={() => go('design')}
     {...sectionLinks} />;
-  else if (SECTION_PHASES.includes(phase) && projectType === 'marine') body = <MarineWorkspace key={workspaceContext?.simulation?.id || 'none'} context={workspaceContext}
+  else if (SECTION_PHASES.includes(phase) && sectionType === 'marine') body = <MarineWorkspace key={workspaceContext?.simulation?.id || 'none'} context={workspaceContext}
     view={phase} {...sectionLinks} />;
-  else if (SECTION_PHASES.includes(phase) && (projectType === 'hawt' || (projectType === 'vawt' && phase !== 'acoustics'))) body = <WindWorkspace key={workspaceContext?.simulation?.id || 'none'}
+  else if (SECTION_PHASES.includes(phase) && (sectionType === 'hawt' || (sectionType === 'vawt' && phase !== 'acoustics'))) body = <WindWorkspace key={workspaceContext?.simulation?.id || 'none'}
     context={workspaceContext} view={phase} {...sectionLinks} />;
-  else if (SECTION_PHASES.includes(phase) && projectType === 'propeller') body = <PropellerWorkspace key={workspaceContext?.simulation?.id || 'none'}
+  else if (SECTION_PHASES.includes(phase) && sectionType === 'propeller') body = <PropellerWorkspace key={workspaceContext?.simulation?.id || 'none'}
     context={workspaceContext} view={phase} canonical={canonical || workspaceContext?.geometry} airfoil={inputs.airfoil} onNavigate={go} />;
-  else if (SECTION_PHASES.includes(phase)) body = <SectionNote projectType={projectType} section={phase}
+  else if (SECTION_PHASES.includes(phase)) body = <SectionNote projectType={sectionType} section={phase}
     onOpenTemplate={(id) => backendRequest(`/v1/blocks/templates/${id}`).then(openWorkflow).catch((e) => setError(e.message))} />;
   else if (phase === 'studies') body = <StudiesWorkspace projectId={activeProjectId} projectControls={workbench} methods={computationalMethods} studyRequest={studyRequest}
     onOpenSource={(record) => { workbench.current?.openProjectById(record.project_id, record.simulation_id); go('analysis'); }}
@@ -746,7 +745,7 @@ function App() {
       onSave={handleSave} saveDisabled={runDisabled} run={runActive ? nativeRun : null} onRun={designViews.includes(phase) ? handleRun : null} onCancel={handleCancel} runDisabled={runDisabled}
       onNewProject={newProject} onCloseProject={resetProject} onOpenSettings={() => go('settings')} onToggleFullscreen={() => toggleFullscreen().catch(() => {})} projectActionsDisabled={busy || Boolean(workspaceContext?.busy)} />
     <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-      <WorkspaceRail workspace={workspace} onSelect={go} projectType={projectType} />
+      <WorkspaceRail workspace={workspace} onSelect={go} projectType={sectionType} status={workspaceContext?.simulation ? sectionStatus : null} />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {phase === 'results' && analyses.length > 0 && resultStamp && executionStamp && resultStamp !== executionStamp && !resultStamp.startsWith('study:') &&
           <p className="m-0 border-b border-nv-warn/30 bg-nv-warn/10 px-6 py-2 text-xs text-nv-warn-ink">These results belong to an earlier configuration; the current inputs have changed since this run.</p>}

@@ -4,6 +4,7 @@ import { request } from '../backend.js';
 import { usePreferences } from '../components/ProjectPicker.jsx';
 import { formatValue } from '../lib/blade.js';
 import { togglePinned } from '../lib/preferences.js';
+import { PROJECT_TYPES, projectTypeOf } from '../shell/ProjectTypeChooser.jsx';
 import { Button, Metric, Notice, Section, SelectField } from '../ui/controls.jsx';
 
 const PAGE = 40;
@@ -34,6 +35,11 @@ function DeleteDialog({ projects, onCancel, onConfirm }) {
   </div>;
 }
 
+// the headline of the last run: power for a turbine, thrust otherwise
+const wind = (row) => ['hawt', 'vawt'].includes(projectTypeOf(row)?.id);
+const lastValue = (row) => wind(row) && row.last_result?.power_w != null ? `${formatValue(row.last_result.power_w / 1000, 4)} kW`
+  : row.last_result?.thrust_n != null ? `${formatValue(row.last_result.thrust_n, 4)} N` : 'done';
+
 function ProjectDetail({ row, current, onOpen, onCompare, onExport, onDelete }) {
   const [simulations, setSimulations] = useState([]);
   const { pinned } = usePreferences();
@@ -46,7 +52,7 @@ function ProjectDetail({ row, current, onOpen, onCompare, onExport, onDelete }) 
   const isPinned = pinned.includes(row.id);
   return <>
     <div className="flex items-start justify-between gap-3">
-      <div className="min-w-0"><h2 className="m-0 truncate text-xl font-semibold">{row.name}</h2><p className="m-0 mt-1.5 text-[13px] text-nv-muted">Modified {when(row.updated_at)} · revision {row.revision}{current ? ' · open now' : ''}</p></div>
+      <div className="min-w-0"><h2 className="m-0 truncate text-xl font-semibold">{row.name}</h2><p className="m-0 mt-1.5 text-[13px] text-nv-muted">{projectTypeOf(row) ? `${projectTypeOf(row).short} · ` : ''}Modified {when(row.updated_at)} · revision {row.revision}{current ? ' · open now' : ''}</p></div>
       <button type="button" aria-label={isPinned ? 'Unpin project' : 'Pin project'} aria-pressed={isPinned} onClick={() => togglePinned(row.id)}
         className={isPinned ? 'text-nv-warn' : 'text-nv-muted hover:text-nv-ink'}><Star size={18} fill={isPinned ? 'currentColor' : 'none'} aria-hidden="true" /></button>
     </div>
@@ -55,7 +61,7 @@ function ProjectDetail({ row, current, onOpen, onCompare, onExport, onDelete }) 
       <Button onClick={() => onCompare([row.id])}>Compare…</Button><Button onClick={() => onExport(row)}>Export .nova</Button>
     </div>
     <dl className="m-0 grid grid-cols-3 gap-4 border-y border-nv-line py-[18px]">
-      <Metric size="md" label="Last thrust" value={row.last_result ? formatValue(row.last_result.thrust_n, 4) : '—'} unit={row.last_result ? 'N' : ''} sub={row.last_result ? `${(row.last_result.model || '').toUpperCase()} · ${row.last_result.simulation_name || ''}` : row.last_run_state === 'failed' ? 'last run failed' : 'never run'} />
+      <Metric size="md" label={wind(row) ? 'Last power' : 'Last thrust'} value={row.last_result ? lastValue(row).split(' ')[0] : '—'} unit={row.last_result ? lastValue(row).split(' ')[1] || '' : ''} sub={row.last_result ? `${(row.last_result.model || '').toUpperCase()} · ${row.last_result.simulation_name || ''}` : row.last_run_state === 'failed' ? 'last run failed' : 'never run'} />
       <Metric size="md" label="Runs" value={row.runs} sub={`${row.studies} studies`} />
       <Metric size="md" label="Solvers" value={row.models.map((m) => m.toUpperCase()).join(', ') || '—'} />
     </dl>
@@ -82,6 +88,7 @@ export default function useProjectsLibrary({ currentProjectId, onOpen, onCompare
   const [show, setShow] = useState('all');
   const [sort, setSort] = useState('modified');
   const [solver, setSolver] = useState('');
+  const [kind, setKind] = useState('');
   const [selected, setSelected] = useState([]);
   const [focused, setFocused] = useState(null);
   const [limit, setLimit] = useState(PAGE);
@@ -97,11 +104,12 @@ export default function useProjectsLibrary({ currentProjectId, onOpen, onCompare
     .filter((row) => show !== 'pinned' || pinned.includes(row.id))
     .filter((row) => show !== 'results' || row.last_result)
     .filter((row) => show !== 'never' || !row.runs)
+    .filter((row) => !kind || projectTypeOf(row)?.id === kind)
     .filter((row) => !solver || row.models.includes(solver))
-    .filter((row) => !term || [row.name, row.id, ...row.airfoils, ...row.models, ...row.simulation_list.map((s) => s.name)].some((value) => value?.toLowerCase().includes(term)))
+    .filter((row) => !term || [row.name, row.id, projectTypeOf(row)?.short, ...row.airfoils, ...row.models, ...row.simulation_list.map((s) => s.name)].some((value) => value?.toLowerCase().includes(term)))
     .sort((a, b) => sort === 'name' ? a.name.localeCompare(b.name) : sort === 'runs' ? b.runs - a.runs : String(b.updated_at).localeCompare(String(a.updated_at))),
-  [index, show, pinned, solver, term, sort]);
-  useEffect(() => { setLimit(PAGE); }, [term, show, sort, solver]);
+  [index, show, pinned, kind, solver, term, sort]);
+  useEffect(() => { setLimit(PAGE); }, [term, show, sort, kind, solver]);
   useEffect(() => {
     if (!sentinel.current) return undefined;
     const observer = new IntersectionObserver(([entry]) => { if (entry.isIntersecting) setLimit((value) => value + PAGE); });
@@ -121,6 +129,7 @@ export default function useProjectsLibrary({ currentProjectId, onOpen, onCompare
     <div className="flex flex-wrap gap-1.5">{[['all', 'All'], ['pinned', `★ Pinned · ${pinned.filter((id) => index.some((row) => row.id === id)).length}`], ['results', 'With results'], ['never', 'Never run']].map(([id, name]) =>
       <button key={id} type="button" aria-pressed={show === id} onClick={() => setShow(id)} className={`h-7 rounded-full border px-2.5 text-[12.5px] ${show === id ? 'border-nv-accent text-nv-ink-strong' : 'border-nv-edge text-nv-reference hover:bg-nv-hover'}`}>{name}</button>)}</div>
     <SelectField label="Sort" ariaLabel="Sort projects" value={sort} onChange={setSort} options={[['modified', 'Last modified'], ['name', 'Name'], ['runs', 'Most runs']]} />
+    <SelectField label="Type" ariaLabel="Filter by project type" value={kind} onChange={setKind} options={[['', 'Any'], ...PROJECT_TYPES.map((t) => [t.id, t.short])]} />
     <SelectField label="Solver" ariaLabel="Filter by solver" value={solver} onChange={setSolver} options={[['', 'Any'], ['bemt', 'BEMT'], ['llt', 'LLT'], ['vlm', 'VLM'], ['bem', 'BEM']]} />
   </section>;
   return {
@@ -129,7 +138,7 @@ export default function useProjectsLibrary({ currentProjectId, onOpen, onCompare
       <div className="flex flex-wrap items-center gap-3">
         <label className="flex h-[38px] min-w-[280px] flex-1 items-center gap-2 rounded-md border border-nv-edge bg-nv-chrome px-2.5 focus-within:border-nv-accent">
           <Search size={16} className="text-nv-muted" aria-hidden="true" />
-          <input aria-label="Search projects" placeholder="Search name, simulation, airfoil or solver…" value={query} onChange={(event) => setQuery(event.target.value)} className="h-9 min-w-0 flex-1 bg-transparent text-[13px] outline-none" />
+          <input aria-label="Search projects" placeholder="Search name, type, simulation, airfoil or solver…" value={query} onChange={(event) => setQuery(event.target.value)} className="h-9 min-w-0 flex-1 bg-transparent text-[13px] outline-none" />
         </label>
         <span className="text-nv-muted">{rows.length === index.length ? `${index.length} projects` : `${rows.length} of ${index.length}`}</span>
       </div>
@@ -152,9 +161,9 @@ export default function useProjectsLibrary({ currentProjectId, onOpen, onCompare
             <td className="py-2.5" onClick={(event) => event.stopPropagation()}><input type="checkbox" className="accent-nv-accent" aria-label={`Select ${row.name}`} checked={selected.includes(row.id)} onChange={() => toggle(row.id)} /></td>
             <td className={pinned.includes(row.id) ? 'text-nv-warn' : 'text-nv-edge'} aria-label={pinned.includes(row.id) ? 'Pinned' : undefined}>★</td>
             <td className="py-2.5"><button type="button" className="text-left" onClick={() => setFocused(row.id)}><span className="block">{row.name}{row.id === currentProjectId && <span className="text-nv-muted"> · open</span>}</span>
-              <span className="mt-0.5 block text-xs text-nv-muted">{[row.airfoils.join(', '), row.models.map((m) => m.toUpperCase()).join(', ')].filter(Boolean).join(' · ') || 'No propeller simulation'}</span></button></td>
+              <span className="mt-0.5 block text-xs text-nv-muted">{[projectTypeOf(row)?.short, row.airfoils.join(', '), row.models.map((m) => m.toUpperCase()).join(', ')].filter(Boolean).join(' · ') || 'No simulation yet'}</span></button></td>
             <td className="px-3 text-right font-mono">{row.simulations}</td><td className="px-3 text-right font-mono">{row.runs}</td>
-            <td className="px-3 font-mono text-nv-reference">{row.last_result ? `${formatValue(row.last_result.thrust_n, 4)} N · ${(row.last_result.model || '').toUpperCase()}` : <span className={`font-sans ${row.last_run_state === 'failed' ? 'text-nv-err-ink' : 'text-nv-muted'}`}>{row.last_run_state === 'failed' ? 'last run failed' : row.runs ? 'no finished result' : 'never run'}</span>}</td>
+            <td className="px-3 font-mono text-nv-reference">{row.last_result ? `${lastValue(row)} · ${(row.last_result.model || '').toUpperCase()}` : <span className={`font-sans ${row.last_run_state === 'failed' ? 'text-nv-err-ink' : 'text-nv-muted'}`}>{row.last_run_state === 'failed' ? 'last run failed' : row.runs ? 'no finished result' : 'never run'}</span>}</td>
             <td className="text-nv-muted">{when(row.updated_at)}</td>
           </tr>)}</tbody>
         </table>

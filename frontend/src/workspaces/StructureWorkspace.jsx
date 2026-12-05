@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Activity, Play, Save } from 'lucide-react';
-import { NeedsVersion, ReadyCard } from './sectionKit.jsx';
+import { NeedsVersion, ReadyCard, configKey } from './sectionKit.jsx';
 import { request } from '../backend.js';
 import { formatValue, niceTicks } from '../lib/blade.js';
 import LineChart from '../ui/LineChart.jsx';
@@ -9,6 +9,7 @@ import ModeViewport from '../ui/ModeViewport.jsx';
 import { Button, Disclosure, Notice, SelectField, StatusDot } from '../ui/controls.jsx';
 import ModesView, { entries } from './ModesView.jsx';
 import { CompositeSheet, LayupSide, LayupView, useLayupPreview } from './LayupEditor.jsx';
+import { announceSectionRun } from '../shell/useSectionStatus.js';
 
 // Structure workspace: the structural data of the open version (blade; hub, nacelle and tower for wind
 // turbines) and its structural runs on a chosen aerodynamic run. The aerodynamic geometry is read only.
@@ -194,7 +195,7 @@ export default function StructureWorkspace({ context, onNavigate }) {
   const composite = layup?.construction === 'composite';
   const preview = useLayupPreview(simulation?.id, composite ? layup : null, station, point);
   useEffect(() => { if (composite) setTab((t) => (t === 'campbell' && !runs.length ? 'layup' : t)); }, [composite, runs.length]);
-  const dirty = record && config && JSON.stringify(record.config) !== JSON.stringify(config);
+  const dirty = record && config && configKey(record.config) !== configKey(config);
 
   const load = useCallback(async () => {
     if (!supported) return;
@@ -225,6 +226,7 @@ export default function StructureWorkspace({ context, onNavigate }) {
       if (dirty || record.revision == null) await save();
       const done = await request(`/v2/simulations/${simulation.id}/structure/runs`, { aero_run_id: aeroId });
       setRuns((r) => [done, ...r]);
+      announceSectionRun();
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   };
   const pseudo = result && { order: ['campbell', 'blade_rotating', 'blade_clamped', ...(result.tower_modes ? ['tower_modes'] : [])],

@@ -5,8 +5,9 @@ import LineChart from '../ui/LineChart.jsx';
 import { Metric, Notice, Segmented, SelectField } from '../ui/controls.jsx';
 import RunCard from '../shell/RunCard.jsx';
 import RotorViewport from '../ui/RotorViewport.jsx';
-import { NeedsVersion, Notes, NumberInput, OptimisationCard, ReadyCard, SectionHeader, SheetLayout, savedAt, useAutoRun } from './sectionKit.jsx';
+import { NeedsVersion, Notes, NumberInput, OptimisationCard, ReadyCard, SectionHeader, SheetLayout, configKey, savedAt, useAutoRun } from './sectionKit.jsx';
 import { NoiseCharts, SourceTable } from './acousticsKit.jsx';
+import { announceSectionRun } from '../shell/useSectionStatus.js';
 
 // Wind-turbine project sections (HAWT and VAWT): System = site and turbine, Power = drivetrain, power curve, energy and
 // cost, Dynamics = pitch control through rated (HAWT). The rotor is the one of the version (Rotor section).
@@ -48,12 +49,12 @@ export default function WindWorkspace({ context, view = 'system', onOpenWorkflow
       const keep = (saved) => (current) => current || saved?.result || null;  // a run finished meanwhile wins
       setSite(keep(runs.site)); setPower(keep(runs.power)); setDynamics(keep(runs.dynamics)); setNoise(keep(runs.acoustics));
       setTimes((t) => ({ ...Object.fromEntries(Object.entries(runs).map(([k, r]) => [k, r.at])), ...t }));
-      setRanWith((w) => ({ ...Object.fromEntries(Object.entries(runs).map(([k, r]) => [k, JSON.stringify(r.config)])), ...w }));
+      setRanWith((w) => ({ ...Object.fromEntries(Object.entries(runs).map(([k, r]) => [k, configKey(r.config)])), ...w }));
       setOptimisation(runs.optimisation || null);
     } catch (e) { setError(e.message); }
   }, [simulation?.id, turbine]);
   useEffect(() => { setSite(null); setPower(null); setDynamics(null); setNoise(null); load(); }, [load]);
-  const dirty = useMemo(() => record && config && JSON.stringify(record.config) !== JSON.stringify(config), [record, config]);
+  const dirty = useMemo(() => record && config && configKey(record.config) !== configKey(config), [record, config]);
   // quick runs compute by themselves (site and HAWT power follow every change); the step simulation waits for its button
   const current = view === 'acoustics' ? 'acoustics' : view === 'dynamics' ? 'dynamics' : view === 'power' ? 'power' : 'site';
   const autoMode = { site: 'live', power: spec?.kind === 'hawt' ? 'live' : 'open', acoustics: 'open', dynamics: null }[current];
@@ -82,7 +83,8 @@ export default function WindWorkspace({ context, view = 'system', onOpenWorkflow
       const out = await request(`/v2/simulations/${simulation.id}/wind/${run}`, { config });
       ({ site: setSite, power: setPower, dynamics: setDynamics, acoustics: setNoise })[run](out);
       setTimes((t) => ({ ...t, [run]: new Date().toISOString() }));
-      setRanWith((w) => ({ ...w, [run]: JSON.stringify(config) }));
+      setRanWith((w) => ({ ...w, [run]: configKey(config) }));
+      announceSectionRun();
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   };
   actRef.current = act;
@@ -281,7 +283,7 @@ export default function WindWorkspace({ context, view = 'system', onOpenWorkflow
       ['Phase m.', rv.pitch_loop_phase_margin_deg == null ? '—' : formatValue(rv.pitch_loop_phase_margin_deg, 3), '°']],
     acoustics: [['L_WA', formatValue(rv.sound_power_dba, 3), 'dBA'], ['IEC pos.', formatValue(rv.reference_level_dba, 3), 'dBA'], ['Tip', formatValue(rv.tip_speed_m_s, 3), 'm/s']],
   }[view];
-  const stale = Boolean(result) && ranWith[run] != null && ranWith[run] !== JSON.stringify(config);
+  const stale = Boolean(result) && ranWith[run] != null && ranWith[run] !== configKey(config);
   const side = <>
     <RunCard title="Latest run" when={result ? savedAt(times[run]) : ''} stale={stale} onRun={act} runDisabled={busy || (view === 'dynamics' && !hawt)}
       metrics={metrics} empty="Not run yet." />

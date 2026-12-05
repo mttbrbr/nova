@@ -39,6 +39,12 @@ export function Group({ title, summary, tone = 'ok', defaultOpen, children }) {
     <div className="flex flex-col gap-2">{children}</div></Disclosure>;
 }
 
+// A configuration as text with its keys sorted: the stored copy comes back with its groups in another order
+// (defaults merged on the server), so plain JSON.stringify would call equal inputs different.
+const sorted = (value) => Array.isArray(value) ? value.map(sorted)
+  : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map((k) => [k, sorted(value[k])])) : value;
+export const configKey = (value) => JSON.stringify(sorted(value ?? null));
+
 // When a section computes by itself, so that its page is never empty. open: a missing result is computed when the page
 // opens (models of a few seconds); live: the result follows every input change (models of about a second). A slower run
 // waits for its button (and the centre shows a ReadyCard). run receives { auto: true } and must not save the inputs.

@@ -1,4 +1,5 @@
-import { Canvas, useFrame, useThree } from '@react-three/fiber';
+import { useFrame, useThree } from '@react-three/fiber';
+import Canvas from '../ui/SafeCanvas.jsx';
 import { Box, Check, Layers, Maximize } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';

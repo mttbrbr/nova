@@ -5,7 +5,8 @@ import LineChart from '../ui/LineChart.jsx';
 import { Metric, Notice, Segmented } from '../ui/controls.jsx';
 import RunCard from '../shell/RunCard.jsx';
 import RotorViewport from '../ui/RotorViewport.jsx';
-import { NeedsVersion, Notes, NumberInput, OptimisationCard, PointTable, ReadyCard, SectionHeader, SheetLayout, savedAt, useAutoRun } from './sectionKit.jsx';
+import { NeedsVersion, Notes, NumberInput, OptimisationCard, PointTable, ReadyCard, SectionHeader, SheetLayout, configKey, savedAt, useAutoRun } from './sectionKit.jsx';
+import { announceSectionRun } from '../shell/useSectionStatus.js';
 
 // Marine project sections: System = hull (resistance, interaction), Power = propulsion and engine, Dynamics = wake field
 // and cavitation. The propeller is the marine rotor of the version (Rotor section).
@@ -58,12 +59,12 @@ export default function MarineWorkspace({ context, view = 'system', onOpenWorkfl
       const keep = (saved) => (current) => current || saved?.result || null;  // a run finished meanwhile wins
       setPropulsion(keep(runs.propulsion)); setWake(keep(runs.wake)); setNoise(keep(runs.acoustics));  // the saved runs of this version
       setTimes((t) => ({ ...Object.fromEntries(Object.entries(runs).map(([k, r]) => [k, r.at])), ...t }));
-      setRanWith((w) => ({ ...Object.fromEntries(Object.entries(runs).map(([k, r]) => [k, JSON.stringify(r.config)])), ...w }));
+      setRanWith((w) => ({ ...Object.fromEntries(Object.entries(runs).map(([k, r]) => [k, configKey(r.config)])), ...w }));
       setOptimisation(runs.optimisation || null);
     } catch (e) { setError(e.message); }
   }, [simulation?.id, spec?.kind]);
   useEffect(() => { setPropulsion(null); setWake(null); setNoise(null); load(); }, [load]);
-  const dirty = useMemo(() => record && config && JSON.stringify(record.config) !== JSON.stringify(config), [record, config]);
+  const dirty = useMemo(() => record && config && configKey(record.config) !== configKey(config), [record, config]);
   // B-series and BEMT answer in under a second and follow every change; the lifting line and surface wait for the button
   const current = view === 'dynamics' ? 'wake' : view === 'acoustics' ? 'acoustics' : 'propulsion';
   const fastModel = ['bseries', 'bemt', undefined, null].includes(config?.propulsion?.propeller_model);
@@ -93,7 +94,8 @@ export default function MarineWorkspace({ context, view = 'system', onOpenWorkfl
       else if (kind === 'acoustics') setNoise(await request(`/v2/simulations/${simulation.id}/marine/acoustics`, { config }));
       else setPropulsion(await request(`/v2/simulations/${simulation.id}/marine/propulsion`, { config }));
       setTimes((t) => ({ ...t, [kind]: new Date().toISOString() }));
-      setRanWith((w) => ({ ...w, [kind]: JSON.stringify(config) }));
+      setRanWith((w) => ({ ...w, [kind]: configKey(config) }));
+      announceSectionRun();
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   };
   actRef.current = act;
@@ -329,7 +331,7 @@ export default function MarineWorkspace({ context, view = 'system', onOpenWorkfl
     : (v ? [['P brake', v.design_brake_power_w == null ? '—' : formatValue(v.design_brake_power_w / 1e6, 3), 'MW'], ['η prop.', formatValue(v.design_propulsive_efficiency, 3), ''],
       ['Top speed', v.top_speed_m_s == null ? '—' : formatValue(v.top_speed_m_s, 3), 'm/s']] : null);
   const side = <>
-    <RunCard title="Latest run" when={result ? savedAt(times[kind]) : ''} stale={Boolean(result) && ranWith[kind] != null && ranWith[kind] !== JSON.stringify(config)}
+    <RunCard title="Latest run" when={result ? savedAt(times[kind]) : ''} stale={Boolean(result) && ranWith[kind] != null && ranWith[kind] !== configKey(config)}
       onRun={() => act(kind)} runDisabled={busy} metrics={metrics} empty="Not run yet." />
     {result && <p className="m-0 -mt-3 text-xs text-nv-muted">Saved with the version: change section and it is still here.</p>}
     <div className="aspect-[4/3] w-full shrink-0 overflow-hidden rounded-lg border border-nv-line"><RotorViewport spec={spec} zones={view === 'acoustics' ? noise?.cavitation?.extent : null} /></div>

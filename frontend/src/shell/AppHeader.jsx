@@ -1,5 +1,5 @@
 import { wordmark } from './brand.js';
-import { ChevronDown, Ellipsis, Loader2, Play, Save, Square } from 'lucide-react';
+import { ChevronDown, Ellipsis, Loader2, Lock, Play, Save, Square } from 'lucide-react';
 import { Button, IconButton, MenuItem, Popover, StatusDot } from '../ui/controls.jsx';
 
 export const stages = [
@@ -37,6 +37,10 @@ export default function AppHeader({ context, projectSlot, simulationSlot, manage
       <span className="text-nv-edge-strong" aria-hidden="true">/</span>
       <div ref={simulationSlot} className="min-w-0 max-w-[220px]" />
       <span className="ml-1 inline-flex items-center gap-1.5 text-xs text-nv-muted"><StatusDot tone={tone} />{status}</span>
+      {/* a version that has been run keeps its geometry (reproducible results); New version copies it to change it */}
+      {context?.simulationLocked && <span className="inline-flex items-center gap-1 text-xs text-nv-muted"
+        title="This version has been run, so its geometry is fixed. New version (in the simulation options) copies it as the next version to change it.">
+        <Lock size={11} aria-hidden="true" />geometry locked</span>}
       {models && <span className="ml-2 rounded border border-nv-edge px-1.5 py-0.5 font-mono text-[11px] text-nv-reference" title="Configured models">{models}</span>}
       <Popover label="Simulation options" width="w-[360px]" trigger={({ ref, open, toggle }) =>
         <IconButton ref={ref} label="Simulation options" icon={ChevronDown} active={open} aria-expanded={open} onClick={toggle} />}>
