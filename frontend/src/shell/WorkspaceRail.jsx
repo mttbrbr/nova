@@ -1,5 +1,4 @@
 import { AudioLines, Database, Fan, FlaskConical, Gauge, GitBranch, GitCompareArrows, Settings, Ship, Wrench, Zap } from 'lucide-react';
-import { IconButton } from '../ui/controls.jsx';
 
 // Every project type has the same seven sections, in the same order and with the same icon; only their content changes
 // (a section without content for a type stays, with a note). The shared workspaces follow.
@@ -42,12 +41,20 @@ export function workspacesFor(projectType = 'propeller') {
 
 export const workspaces = workspacesFor('propeller');
 
+// Each place has its name under the icon (an icon alone left Structure and Dynamics to be guessed); what the section holds
+// for this project type is the tooltip. On narrow screens the rail is a scrolling row on top.
 export default function WorkspaceRail({ workspace, onSelect, projectType }) {
   const items = workspacesFor(projectType);
-  return <nav aria-label="Workspaces" className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-nv-line px-3 py-1.5 md:w-14 md:flex-col md:overflow-visible md:border-b-0 md:border-r md:px-0 md:py-3">
-    {items.map((item, index) => <span key={item.id} className={`${item.id === 'settings' ? 'md:mt-auto' : ''} ${index === SECTIONS.length ? 'md:mt-2 md:border-t md:border-nv-line md:pt-2' : ''}`}>
-      <IconButton label={item.label} shortcut={item.detail} icon={item.icon} tooltipSide="right"
-        active={workspace === item.id} aria-current={workspace === item.id ? 'page' : undefined} onClick={() => onSelect(item.id)}
-        className={workspace === item.id ? '!text-nv-accent' : ''} /></span>)}
+  return <nav aria-label="Workspaces" className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-nv-line px-2 py-1 md:w-[84px] md:flex-col md:gap-0.5 md:overflow-y-auto md:overflow-x-visible md:border-b-0 md:border-r md:px-0 md:py-2.5">
+    {items.map((item, index) => {
+      const active = workspace === item.id;
+      const Icon = item.icon;
+      return <span key={item.id} className={`${item.id === 'settings' ? 'md:mt-auto' : ''} ${index === SECTIONS.length ? 'md:mt-1.5 md:border-t md:border-nv-line md:pt-1.5' : ''}`}>
+        <button type="button" title={item.detail} aria-current={active ? 'page' : undefined} onClick={() => onSelect(item.id)}
+          className={`flex h-[50px] w-[72px] shrink-0 flex-col items-center justify-center gap-1 rounded-lg text-[11px] leading-none transition ${active
+            ? 'bg-nv-hover font-semibold text-nv-accent' : 'text-nv-reference hover:bg-nv-hover hover:text-nv-ink-strong'}`}>
+          <Icon size={19} strokeWidth={1.7} aria-hidden="true" />{item.label}</button>
+      </span>;
+    })}
   </nav>;
 }

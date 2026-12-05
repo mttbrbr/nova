@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { request } from '../backend.js';
 import { formatValue } from '../lib/blade.js';
 import LineChart from '../ui/LineChart.jsx';
 import { Metric, Notice, Segmented } from '../ui/controls.jsx';
 import RunCard from '../shell/RunCard.jsx';
 import RotorViewport from '../ui/RotorViewport.jsx';
-import { NeedsVersion, Notes, NumberInput, OptimisationCard, PointTable, SectionHeader, SheetLayout, savedAt } from './sectionKit.jsx';
+import { NeedsVersion, Notes, NumberInput, OptimisationCard, PointTable, ReadyCard, SectionHeader, SheetLayout, savedAt, useAutoRun } from './sectionKit.jsx';
 
 // Marine project sections: System = hull (resistance, interaction), Power = propulsion and engine, Dynamics = wake field
 // and cavitation. The propeller is the marine rotor of the version (Rotor section).
@@ -44,6 +44,7 @@ export default function MarineWorkspace({ context, view = 'system', onOpenWorkfl
   const [noise, setNoise] = useState(null);
   const [noiseLens, setNoiseLens] = useState('spectrum');
   const [times, setTimes] = useState({});  // when each result was computed (saved with the version)
+  const [ranWith, setRanWith] = useState({});  // the inputs each result was computed with: a result is out of date when they differ
   const [optimisation, setOptimisation] = useState(null);  // the latest optimisation opened from this section
   const [sheetOpen, setSheetOpen] = useState(null);
   const [lens, setLens] = useState('speed');
@@ -57,11 +58,19 @@ export default function MarineWorkspace({ context, view = 'system', onOpenWorkfl
       const keep = (saved) => (current) => current || saved?.result || null;  // a run finished meanwhile wins
       setPropulsion(keep(runs.propulsion)); setWake(keep(runs.wake)); setNoise(keep(runs.acoustics));  // the saved runs of this version
       setTimes((t) => ({ ...Object.fromEntries(Object.entries(runs).map(([k, r]) => [k, r.at])), ...t }));
+      setRanWith((w) => ({ ...Object.fromEntries(Object.entries(runs).map(([k, r]) => [k, JSON.stringify(r.config)])), ...w }));
       setOptimisation(runs.optimisation || null);
     } catch (e) { setError(e.message); }
   }, [simulation?.id, spec?.kind]);
   useEffect(() => { setPropulsion(null); setWake(null); setNoise(null); load(); }, [load]);
   const dirty = useMemo(() => record && config && JSON.stringify(record.config) !== JSON.stringify(config), [record, config]);
+  // B-series and BEMT answer in under a second and follow every change; the lifting line and surface wait for the button
+  const current = view === 'dynamics' ? 'wake' : view === 'acoustics' ? 'acoustics' : 'propulsion';
+  const fastModel = ['bseries', 'bemt', undefined, null].includes(config?.propulsion?.propeller_model);
+  const autoMode = current !== 'propulsion' ? 'live' : !fastModel ? null : view === 'power' ? 'live' : 'open';
+  const actRef = useRef(null);
+  useAutoRun({ scope: `${simulation?.id}:${view}`, open: Boolean(autoMode), live: autoMode === 'live', ready: Boolean(config && spec?.kind === 'marine'), busy,
+    hasResult: Boolean({ wake, acoustics: noise, propulsion }[current]), inputs: config, run: (options) => actRef.current?.(current, options) });
 
   if (!simulation) return <NeedsVersion what="The hull, propulsion and wake data" rotor="propeller" onNavigate={onNavigate} />;
   if (spec?.kind !== 'marine') return <div className="mx-auto mt-16 max-w-xl p-6"><Notice tone="info">This version is not a marine propeller of the rotor
@@ -75,16 +84,19 @@ export default function MarineWorkspace({ context, view = 'system', onOpenWorkfl
     const saved = await request(`/v2/simulations/${simulation.id}/marine`, { config, expected_revision: record.revision ?? null }, 'PUT');
     setRecord(saved); return saved;
   };
-  const act = async (kind) => {
+  // auto: a run started by the page itself (useAutoRun) computes with the inputs on screen without saving them
+  const act = async (kind, { auto = false } = {}) => {
     setBusy(true); setError('');
     try {
-      if (dirty || record.revision == null) await save();
+      if (!auto && (dirty || record.revision == null)) await save();
       if (kind === 'wake') setWake(await request(`/v2/simulations/${simulation.id}/marine/wake`, { config }));
       else if (kind === 'acoustics') setNoise(await request(`/v2/simulations/${simulation.id}/marine/acoustics`, { config }));
       else setPropulsion(await request(`/v2/simulations/${simulation.id}/marine/propulsion`, { config }));
       setTimes((t) => ({ ...t, [kind]: new Date().toISOString() }));
+      setRanWith((w) => ({ ...w, [kind]: JSON.stringify(config) }));
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   };
+  actRef.current = act;
   const optimise = async () => {
     setBusy(true); setError('');
     try {
@@ -239,7 +251,9 @@ export default function MarineWorkspace({ context, view = 'system', onOpenWorkfl
           { id: key, label: key === 'open_water_efficiency' ? 'η₀' : key, color, points: propulsion.open_water.rows.map((r) => ({ x: r.J, y: r[key] })) },
           { id: `${key}-bemt`, label: `${key === 'open_water_efficiency' ? 'η₀' : key} BEMT`, color, dashed: true,
             points: propulsion.open_water.rows.filter((r) => r[`${key}_bemt`] != null).map((r) => ({ x: r.J, y: r[`${key}_bemt`] })) }])} />}
-    </> : <p className="m-0 text-[13px] text-nv-muted">Compute the propulsion for the speed–power curve, the engine margins and the model comparison.</p>;
+    </> : <ReadyCard title="Ready to compute the propulsion" detail="The speed–power curve, the engine margins and the comparison with the B-series."
+      checks={[['Propeller model', { bseries: 'B-series', lifting_line: 'Lifting line', lifting_surface: 'Lifting surface' }[config.propulsion?.propeller_model] || 'BEMT']]}
+      estimate={fastModel ? null : 'Up to a minute: the wake of every blade is resolved'} runLabel="Compute propulsion" onRun={() => act('propulsion')} busy={busy} />;
   } else if (view === 'acoustics') {
     const n = noise?.values;
     const spectrum = noise?.spectrum || [];
@@ -281,8 +295,8 @@ export default function MarineWorkspace({ context, view = 'system', onOpenWorkfl
         xDomain={[0, Math.log10(noise.by_distance[noise.by_distance.length - 1].distance_m)]} xTicks={[0, 1, 2, 3, 4]}
         formatXTick={(x) => ({ 0: '1', 1: '10', 2: '100', 3: '1k', 4: '10k' }[x] ?? x)} digits={3} height={300}
         series={[{ id: 'd', color: ORANGE, points: noise.by_distance.filter((r) => r.level_db != null).map((r) => ({ x: Math.log10(r.distance_m), y: r.level_db })) }]} />}
-    </> : <p className="m-0 text-[13px] text-nv-muted">Compute the underwater noise of the propeller in the wake: where it cavitates, the cavitation noise and
-      the blade-rate tones.</p>;
+    </> : <ReadyCard title="Ready to compute the underwater noise" detail="Where the propeller cavitates in the wake, the cavitation noise and the blade-rate tones."
+      runLabel="Compute noise" onRun={() => act('acoustics')} busy={busy} />;
   } else {
     const rot = wake?.rotation || [];
     centre = wake ? <>
@@ -298,7 +312,8 @@ export default function MarineWorkspace({ context, view = 'system', onOpenWorkfl
       <LineChart title="Thrust around the revolution" unit="kN" xLabel="angle °" xDomain={[0, 360]} xTicks={[0, 180, 360]} legend
         series={[{ id: 'b', label: 'one blade', color: ORANGE, points: rot.map((r) => ({ x: r.azimuth_deg, y: r.blade_thrust_n / 1e3 })) },
           { id: 'r', label: 'shaft ÷ blades', color: CYAN, points: rot.map((r) => ({ x: r.azimuth_deg, y: r.rotor_thrust_n / 1e3 / (spec.geometry?.blades || 1) })) }]} />
-    </> : <p className="m-0 text-[13px] text-nv-muted">Analyse the propeller in the wake for the blade-rate loads and the cavitation around the revolution.</p>;
+    </> : <ReadyCard title="Ready to analyse the propeller in the wake" detail="The blade-rate loads and the cavitation around the revolution."
+      runLabel="Analyse in the wake" onRun={() => act('wake')} busy={busy} />;
   }
 
   const titles = { system: 'System · hull', power: 'Power · propulsion and engine', dynamics: 'Dynamics · wake and cavitation', acoustics: 'Acoustics · underwater noise' };
@@ -314,8 +329,8 @@ export default function MarineWorkspace({ context, view = 'system', onOpenWorkfl
     : (v ? [['P brake', v.design_brake_power_w == null ? '—' : formatValue(v.design_brake_power_w / 1e6, 3), 'MW'], ['η prop.', formatValue(v.design_propulsive_efficiency, 3), ''],
       ['Top speed', v.top_speed_m_s == null ? '—' : formatValue(v.top_speed_m_s, 3), 'm/s']] : null);
   const side = <>
-    <RunCard title="Latest run" when={result ? savedAt(times[kind]) : ''} stale={dirty && !!result} onRun={() => act(kind)} runDisabled={busy}
-      metrics={metrics} empty={`Not computed yet: ${runLabel}.`} />
+    <RunCard title="Latest run" when={result ? savedAt(times[kind]) : ''} stale={Boolean(result) && ranWith[kind] != null && ranWith[kind] !== JSON.stringify(config)}
+      onRun={() => act(kind)} runDisabled={busy} metrics={metrics} empty="Not run yet." />
     {result && <p className="m-0 -mt-3 text-xs text-nv-muted">Saved with the version: change section and it is still here.</p>}
     <div className="aspect-[4/3] w-full shrink-0 overflow-hidden rounded-lg border border-nv-line"><RotorViewport spec={spec} zones={view === 'acoustics' ? noise?.cavitation?.extent : null} /></div>
     <p className="m-0 text-xs text-nv-muted">Propeller of this version: B{spec.geometry?.blades}-{Math.round((spec.geometry?.area_ratio || 0) * 100)},
@@ -357,7 +372,7 @@ export default function MarineWorkspace({ context, view = 'system', onOpenWorkfl
   return <SheetLayout
     header={<SectionHeader title={titles[view]} context={context} kind="marine" busy={busy} dirty={dirty}
       onSave={() => save().catch((e) => setError(e.message))} onOptimise={onOpenWorkflow && view !== 'acoustics' ? optimise : null}
-      runLabel={runLabel} onRun={() => act(kind)} />}
+      runLabel={runLabel} onRun={() => act(kind)} auto={autoMode} hasResult={view === 'system' ? undefined : Boolean(result)} />}
     title={{ system: 'Hull', power: 'Propulsion', dynamics: 'Wake', acoustics: 'Underwater noise' }[view]} sections={sections} open={openId} onOpen={setSheetOpen}
     views={view === 'power' && propulsion ? [['speed', 'Speed–power'], ['engine', 'Engine'], ...(propulsion.open_water ? [['water', 'Open water']] : [])] : null}
     {...(view === 'acoustics' ? { views: noise ? [['spectrum', 'Spectrum'], ['cavitation', 'Cavitation around the revolution'], ['distance', 'Distance']] : null,

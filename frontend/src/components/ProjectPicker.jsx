@@ -1,4 +1,4 @@
-import { Search, Star } from 'lucide-react';
+import { ChevronDown, Search, Star } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { request } from '../backend.js';
 import { pinnedProjects, recentProjects, togglePinned } from '../lib/preferences.js';
@@ -32,7 +32,8 @@ export function usePreferences() {
 
 // Searchable project switcher for hundreds of projects (Ctrl+P). It searches project
 // names, simulation names, airfoils and solvers; empty search shows pinned and recent.
-export default function ProjectPicker({ project, locked, onOpen, onBrowse }) {
+// The header's project button: the project's name (or the draft's) and its type; it opens the switcher (Ctrl+P).
+export default function ProjectPicker({ project, draftName, typeLabel, locked, onOpen, onBrowse }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState([]);
@@ -87,8 +88,10 @@ export default function ProjectPicker({ project, locked, onOpen, onBrowse }) {
   return <>
     <button ref={trigger} type="button" disabled={locked} aria-haspopup="dialog" aria-expanded={open} data-project-id={project?.id || ''}
       aria-label={`Project: ${project?.name || 'none open'}`} title="Open project · Ctrl+P" onClick={() => setOpen(true)}
-      className="flex h-8 min-w-0 max-w-[240px] items-center gap-2 rounded-md px-2 text-[13px] text-nv-muted hover:bg-nv-hover disabled:opacity-50">
-      <Search size={14} aria-hidden="true" className="shrink-0" /><span className="truncate">{project?.name || 'No project · open…'}</span>
+      className="flex h-8 min-w-0 max-w-[360px] items-center gap-2 rounded-md border border-nv-edge bg-nv-panel px-2.5 text-[13px] hover:bg-nv-hover disabled:opacity-50">
+      <span className="truncate font-medium text-nv-ink-strong">{project?.name || draftName || 'New project'}</span>
+      {typeLabel && <span className="shrink-0 text-xs text-nv-muted">{typeLabel}</span>}
+      <ChevronDown size={14} aria-hidden="true" className="shrink-0 text-nv-muted" />
     </button>
     {open && <div className="fixed inset-0 z-50 bg-black/55" onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}>
       <div role="dialog" aria-modal="true" aria-label="Open project" className="mx-auto mt-[72px] w-[min(680px,calc(100vw-24px))] overflow-hidden rounded-[14px] border border-nv-edge bg-nv-raised shadow-2xl shadow-black/70">

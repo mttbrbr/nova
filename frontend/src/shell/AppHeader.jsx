@@ -18,7 +18,7 @@ function Logo() {
 }
 
 const statusLabel = (context) => {
-  if (!context?.project) return ['warn', 'Unsaved draft'];
+  if (!context?.project) return ['warn', 'Draft: the first rotor run saves it'];
   if (context.simulationStatus === 'modified') return ['warn', 'Unsaved changes'];
   if (context.simulationStatus === 'saved') return ['ok', 'Saved'];
   return ['warn', 'Draft'];
@@ -33,7 +33,7 @@ export default function AppHeader({ context, projectSlot, simulationSlot, manage
     <Logo />
     {tabs}
     <div aria-label="Project and simulation context" role="group" className="flex min-w-0 max-w-full shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1">
-      <div ref={projectSlot} className="min-w-0 max-w-[220px]" />
+      <div ref={projectSlot} className="min-w-0 max-w-[380px]" />
       <span className="text-nv-edge-strong" aria-hidden="true">/</span>
       <div ref={simulationSlot} className="min-w-0 max-w-[220px]" />
       <span className="ml-1 inline-flex items-center gap-1.5 text-xs text-nv-muted"><StatusDot tone={tone} />{status}</span>

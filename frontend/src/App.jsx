@@ -499,6 +499,12 @@ function App() {
       writeProjectType(activeProjectId, pendingType.current); pendingType.current = null; return;
     }
     setProjectType(stored[activeProjectId] || (rotorFamily === 'propeller' ? 'propeller' : rotorFamily));
+    // the type saved with the project wins (another computer, an imported archive); this browser's note is the fallback
+    let current = true;
+    backendRequest(`/v2/projects/${activeProjectId}`).then((record) => {
+      if (current && record?.project_type) { setProjectType(record.project_type); writeProjectType(activeProjectId, record.project_type); }
+    }).catch(() => {});
+    return () => { current = false; };
     // the rotor family of an opened project is set by the workspace controller in the same update
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeProjectId]);
@@ -753,7 +759,8 @@ function App() {
       onResult={receiveResult} onOpen={openDraft} onProjectChange={setActiveProjectId} onConfigChange={setExecutionStamp} onCompatibility={setGuidedCompatible} onAdvanced={() => setPhase('workflow')}
       onNewDraft={defaultSimulation} onContextChange={setWorkspaceContext} onLoadedModel={setModel} onShowResults={showRunResults}
       onShowStudies={(record) => { setSelectedStudyRun(record || null); go('studies'); }} onBrowseProjects={() => { setLibraryTab('projects'); go('library'); }} uiBusy={busy} slots={slots}
-      rotorFamily={rotorFamily} rotorSpec={rotorSpec} onRotorOpen={openRotor} onRotorResult={(record) => { setRotorRun(record); showRunResults(); }} />
+      rotorFamily={rotorFamily} rotorSpec={rotorSpec} onRotorOpen={openRotor} onRotorResult={(record) => { setRotorRun(record); showRunResults(); }}
+      projectType={projectType} projectTypeLabel={PROJECT_TYPES.find((t) => t.id === projectType)?.short} />
     {typeChooser && <ProjectTypeChooser initial={projectType} onCancel={() => setTypeChooser(false)} onConfirm={(choice) => createProject(choice).catch((e) => setError(e.message))} />}
     {runChooser && <RunChooser family={rotorFamily} title={workspaceContext?.simulationName || inputs.project_name}
       methods={(computationalMethods.length ? computationalMethods : [{ id: 'bemt', name: 'BEMT', fidelity: 'preliminary' }, { id: 'llt', name: 'LLT', fidelity: 'preliminary' },
@@ -762,7 +769,7 @@ function App() {
       onUseDemonstration={() => workbench.current?.chooseDemonstrationPolars()}
       initial={rotorFamily === 'propeller' ? [model, ...compareModels.filter((id) => id !== model)] : rotorFamily === 'vawt' ? [rotorSpec?.method] : ['bemt']}
       onCancel={() => setRunChooser(false)} onConfirm={confirmRun} />}
-    <div className="pointer-events-none fixed bottom-4 left-4 z-50 flex w-[min(440px,calc(100vw-32px))] flex-col gap-2 md:left-[72px]">
+    <div className="pointer-events-none fixed bottom-4 left-4 z-50 flex w-[min(440px,calc(100vw-32px))] flex-col gap-2 md:left-[100px]">
       <div ref={slotRef('notices')} className="pointer-events-auto flex flex-col gap-2" />
       {error && <div role="alert" className="pointer-events-auto flex items-start gap-3 rounded-lg border border-nv-err/40 bg-nv-panel px-3.5 py-2.5 text-[13px] text-nv-err-ink shadow-xl shadow-black/40">
         <span className="flex-1">{error}</span><button type="button" aria-label="Dismiss error" className="text-nv-muted hover:text-nv-ink" onClick={() => setError('')}>×</button></div>}

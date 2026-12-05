@@ -6,12 +6,12 @@ import { SECTION_CONTENT } from './WorkspaceRail.jsx';
 // A new project starts by choosing its type: it decides which sections open in the rail and which blocks the
 // workflow proposes. The sections keep the same names across types; their content changes.
 export const PROJECT_TYPES = [
-  { id: 'hawt', label: 'Wind turbine (horizontal axis)', detail: 'Rotor, structure with tower and foundation, control, loads, wind farm.', family: 'hawt', name: 'New wind turbine', template: 'hawt_rated_design' },
-  { id: 'vawt', label: 'Wind turbine (vertical axis)', detail: 'Darrieus and H-rotors: streamtube models.', family: 'vawt', name: 'New vertical-axis turbine', template: 'vawt_dmst_study' },
-  { id: 'marine', label: 'Marine propeller', detail: 'B-series, hull interaction, cavitation, blade structure.', family: 'marine', name: 'New marine propeller', template: 'marine_self_propulsion' },
-  { id: 'propeller', label: 'Air propeller', detail: 'One propeller: geometry, K_T–J performance, blade structure.', family: 'propeller', name: 'New propeller', template: 'propeller_sweep' },
-  { id: 'drone', label: 'Drone', detail: 'Multirotor and coaxial vehicles: start from the vehicle; the propeller is designed inside the project.', family: 'propeller', badge: 'New', name: 'New drone', template: 'drone_quad_performance' },
-  { id: 'workflow', label: 'Free workflow', detail: 'Only the block canvas, without guided sections: for studies that follow no type.', family: 'propeller', name: 'New workflow', template: 'propeller_sweep' },
+  { id: 'hawt', short: 'Wind turbine · HAWT', label: 'Wind turbine (horizontal axis)', detail: 'Rotor, structure with tower and foundation, control, loads, wind farm.', family: 'hawt', name: 'New wind turbine', template: 'hawt_rated_design' },
+  { id: 'vawt', short: 'Wind turbine · VAWT', label: 'Wind turbine (vertical axis)', detail: 'Darrieus and H-rotors: streamtube models.', family: 'vawt', name: 'New vertical-axis turbine', template: 'vawt_dmst_study' },
+  { id: 'marine', short: 'Marine propeller', label: 'Marine propeller', detail: 'B-series, hull interaction, cavitation, blade structure.', family: 'marine', name: 'New marine propeller', template: 'marine_self_propulsion' },
+  { id: 'propeller', short: 'Air propeller', label: 'Air propeller', detail: 'One propeller: geometry, K_T–J performance, blade structure.', family: 'propeller', name: 'New propeller', template: 'propeller_sweep' },
+  { id: 'drone', short: 'Drone', label: 'Drone', detail: 'Multirotor and coaxial vehicles: start from the vehicle; the propeller is designed inside the project.', family: 'propeller', badge: 'New', name: 'New drone', template: 'drone_quad_performance' },
+  { id: 'workflow', short: 'Free workflow', label: 'Free workflow', detail: 'Only the block canvas, without guided sections: for studies that follow no type.', family: 'propeller', name: 'New workflow', template: 'propeller_sweep' },
 ];
 
 export const DRONE_VEHICLES = [['quad_x', 'Multirotor'], ['x8', 'Coaxial (X8)'], ['y6', 'Coaxial (Y6)'], ['single', 'Thrust unit only']];

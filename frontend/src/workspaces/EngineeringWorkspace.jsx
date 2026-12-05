@@ -13,7 +13,7 @@ import { rememberProject } from '../lib/preferences.js';
 const request = async (path, payload) => {
   let target = path;
   if (/^\/v1\/projects(?:$|\/import$|\/[^/]+\/(?:simulations|archive)$)/.test(path) || /^\/v1\/simulations(?:$|\/[^/]+\/(?:run|clone|new-version)$)/.test(path)) target = path.replace('/v1/', '/v2/');
-  if (path === '/v1/projects' && payload) payload = { name: payload.name, id: payload.id, expected_revision: payload.expected_revision };
+  if (path === '/v1/projects' && payload) payload = { name: payload.name, id: payload.id, expected_revision: payload.expected_revision, project_type: payload.project_type || null };
   if (path === '/v1/simulations' && payload && !payload.kind) {
     const { name, id, expected_revision, project_id, ...configuration } = payload;
     payload = { name, id, expected_revision, project_id, kind: 'propeller', configuration };
@@ -66,7 +66,7 @@ const nodeTypes = { operation: Operation };
 // The controller stays mounted for the whole session; its controls are rendered
 // into the slots of whichever workspace is visible (header, Geometry, Analysis,
 // Workflow), so switching workspaces never resets project or run state.
-const EngineeringWorkspace = forwardRef(function EngineeringWorkspace({ inputs, model, onOpen, onResult, onAdvanced, onConfigChange, onCompatibility, onProjectChange, onContextChange, onLoadedModel, onShowResults, onShowStudies, onNewDraft, onBrowseProjects, uiBusy = false, slots = {}, rotorFamily = 'propeller', rotorSpec = null, onRotorOpen, onRotorResult }, ref) {
+const EngineeringWorkspace = forwardRef(function EngineeringWorkspace({ inputs, model, onOpen, onResult, onAdvanced, onConfigChange, onCompatibility, onProjectChange, onContextChange, onLoadedModel, onShowResults, onShowStudies, onNewDraft, onBrowseProjects, uiBusy = false, slots = {}, rotorFamily = 'propeller', rotorSpec = null, onRotorOpen, onRotorResult, projectType = null, projectTypeLabel = null }, ref) {
   const activation = useRef(0);
   const [workflow, setWorkflow] = useState(null);
   const [project, setProject] = useState(null);
@@ -203,8 +203,8 @@ const EngineeringWorkspace = forwardRef(function EngineeringWorkspace({ inputs, 
     id: project?.id || null, expected_revision: project?.revision || null });
   const saveProject = async () => {
     const epoch = activation.current;
-    const projectBody = project ? { id: project.id, expected_revision: project.revision, name: inputs.project_name || 'Untitled project', inputs: project.inputs, workflow: project.workflow, conditions: project.conditions, polar_asset_id: project.polar_asset_id, geometry_id: project.geometry_id, geometry_revision: project.geometry_revision } : body();
-    const saved = await request('/v1/projects', projectBody);
+    const projectBody = project ? { project_type: projectType, id: project.id, expected_revision: project.revision, name: inputs.project_name || 'Untitled project', inputs: project.inputs, workflow: project.workflow, conditions: project.conditions, polar_asset_id: project.polar_asset_id, geometry_id: project.geometry_id, geometry_revision: project.geometry_revision } : body();
+    const saved = await request('/v1/projects', project ? projectBody : { ...projectBody, project_type: projectType });
     if (epoch !== activation.current) throw new Error('Project changed while saving; the saved project remains in the library');
     setProject(saved); rememberProject(saved.id); await refresh(); setMessage(`Saved revision ${saved.revision}`);
     return saved;
@@ -530,10 +530,10 @@ const EngineeringWorkspace = forwardRef(function EngineeringWorkspace({ inputs, 
   };
   const portal = (name, content) => slots[name] ? createPortal(content, slots[name]) : null;
   const headerSelect = 'h-8 w-full min-w-0 max-w-[220px] cursor-pointer appearance-none truncate rounded-md bg-transparent px-2 text-[13px] hover:bg-nv-hover disabled:cursor-not-allowed disabled:opacity-50';
-  const projectPicker = <ProjectPicker project={project} locked={locked} onOpen={(id, simulationId) => act(() => openProjectById(id, simulationId))} onBrowse={() => onBrowseProjects?.()} />;
+  const projectPicker = <ProjectPicker project={project} draftName={inputs?.project_name} typeLabel={projectTypeLabel} locked={locked} onOpen={(id, simulationId) => act(() => openProjectById(id, simulationId))} onBrowse={() => onBrowseProjects?.()} />;
   const simulationPicker = <select aria-label="Open saved simulation" title="Version" className={`${headerSelect} text-nv-ink`} disabled={locked || !project} value={simulation?.id || ''} onChange={(e) => {
     const saved = simulations.find((s) => s.id === e.target.value); if (saved) act(() => openSimulation(saved));
-  }}><option value="" disabled={Boolean(simulation)} className="bg-nv-panel">Draft: {simulationName}</option>{simulations.map((s) => <option key={s.id} value={s.id} className="bg-nv-panel">v{s.version || '—'} · {s.name}{s.locked ? ' · run' : ''}</option>)}</select>;
+  }}><option value="" disabled={Boolean(simulation)} className="bg-nv-panel">{simulationName} · no version yet</option>{simulations.map((s) => <option key={s.id} value={s.id} className="bg-nv-panel">v{s.version || '—'} · {s.name}{s.locked ? ' · run' : ''}</option>)}</select>;
   const geometryEdited = geometry && stable(geometry.definition) !== stable(Object.fromEntries(geometryFields.map((key) => [key, inputs[key]])));
   const selectedAsset = assets.find((a) => a.id === assetId);
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Activity, Play, Save } from 'lucide-react';
-import { NeedsVersion } from './sectionKit.jsx';
+import { NeedsVersion, ReadyCard } from './sectionKit.jsx';
 import { request } from '../backend.js';
 import { formatValue, niceTicks } from '../lib/blade.js';
 import LineChart from '../ui/LineChart.jsx';
@@ -246,7 +246,8 @@ export default function StructureWorkspace({ context, onNavigate }) {
       <span className="rounded-md border border-nv-edge px-2 py-0.5 text-[11.5px] text-nv-muted">aerodynamic geometry from Design · read only</span>
       <span className="ml-auto flex items-center gap-2">
         {dirty && <Button onClick={() => save().catch((e) => setError(e.message))}><Save size={14} aria-hidden="true" />Save</Button>}
-        <Button variant="primary" disabled={busy || !aeroId} onClick={execute}><Play size={14} aria-hidden="true" />{busy ? 'Running…' : 'Run structure'}</Button>
+        {/* without a result the centre's ready card carries the run (the layup tab of a composite blade has no card) */}
+        {(result || (tab === 'layup' && composite)) && <Button variant="primary" disabled={busy || !aeroId} onClick={execute}><Play size={14} aria-hidden="true" />{busy ? 'Running…' : 'Run structure'}</Button>}
       </span>
     </header>
     {error && <div className="px-4 pt-3"><Notice tone="err" role="alert">{error}</Notice></div>}
@@ -303,7 +304,11 @@ export default function StructureWorkspace({ context, onNavigate }) {
         </div>
         {tab === 'layup' && composite ? <LayupView layup={layup} preview={preview.preview} loading={preview.loading} error={preview.error} station={station} onStation={setStation}
           selected={layer} onSelect={setLayer} onPoint={(p) => p && setPoint(p)} onChange={setLayup} />
-          : !result ? <p className="m-0 text-[13px] text-nv-muted">Fill in the structure and press Run structure.</p>
+          : !result ? <ReadyCard title="Ready to run the structure" detail="The Campbell diagram, the blade modes, the sections, the tip deflection and the margins from the rotor excitations."
+            checks={[['Blade', bladeSummary(config.blade, run)], ['Aerodynamic run', aeroId ? 'chosen' : 'run the rotor first', aeroId ? 'ok' : 'warn'],
+              ...(wind ? [['Hub and nacelle', complete(config.hub) && complete(config.nacelle) ? 'given' : 'to fill in', complete(config.hub) && complete(config.nacelle) ? 'ok' : 'warn'],
+                ['Tower', complete(config.tower) ? 'given' : 'to fill in', complete(config.tower) ? 'ok' : 'warn']] : [])]}
+            estimate="About 20 s" runLabel="Run structure" onRun={execute} busy={busy} disabled={!aeroId} />
           : tab === 'campbell' ? <CampbellChart campbell={campbell} operating={result.campbell.operating_rpm} selected={current?.id} onSelect={setSelected} height={520} />
             : tab === 'sections' ? <Sections rows={result.sections} />
               : tab === 'deflection' ? <Deflection result={result} />

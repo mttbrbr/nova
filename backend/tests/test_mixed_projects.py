@@ -109,6 +109,16 @@ class MixedProjectTests(unittest.TestCase):
         restored = self.post('/api/v2/projects/import', {'content_base64': base64.b64encode(archive).decode()})
         self.assertEqual(restored['inputs'], legacy['inputs'])
 
+    def test_project_type_is_kept_with_the_project_and_its_archive(self):
+        typed_project = self.post('/api/v2/projects', {'name': 'Quad', 'project_type': 'drone'})
+        renamed = self.post('/api/v2/projects', {'name': 'Quad 2', 'id': typed_project['id'], 'expected_revision': typed_project['revision']})
+        self.assertEqual(renamed['project_type'], 'drone')  # a save without the type keeps the stored one
+        self.assertEqual(self.client.post('/api/v2/projects', json={'name': 'Boat', 'project_type': 'boat'}).status_code, 422)
+        archive = self.client.get(f"/api/v2/projects/{typed_project['id']}/archive")
+        self.assertEqual(archive.status_code, 200, archive.text)
+        imported = self.post('/api/v2/projects/import', {'content_base64': base64.b64encode(archive.content).decode()})
+        self.assertEqual(self.client.get(f"/api/v2/projects/{imported['id']}").json().get('project_type'), 'drone')
+
     def test_case_revision_and_portable_executable_rejection(self):
         case = self.openfast()
         first = self.save('openfast', {'case': case})

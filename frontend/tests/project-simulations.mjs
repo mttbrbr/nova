@@ -36,7 +36,7 @@ try {
   const geometrySection = page.locator('section[aria-labelledby="sheet-geometry"]');
   await projectAction('New project');
   await confirmProjectType(page);
-  await context.getByText('Unsaved draft', { exact: true }).waitFor();
+  await context.getByText(/^Draft: the first rotor run/).waitFor();
   await page.getByLabel('Project name', { exact: true }).fill('Multiple simulation browser project');
   await navigation.getByRole('button', { name: 'Analysis', exact: true }).click();
   await page.getByRole('button', { name: 'Use synthetic demonstration', exact: true }).click();
@@ -86,7 +86,7 @@ try {
   await page.getByText(/Viewing BEMT baseline · r1 · BEMT · 5000 rpm/).waitFor();
   await context.getByText('LLT', { exact: true }).waitFor();
   await projectAction('Close project');
-  await context.getByText('Unsaved draft', { exact: true }).waitFor();
+  await context.getByText(/^Draft: the first rotor run/).waitFor();
   await openProject(page, projectId);
   await page.getByRole('combobox', { name: 'Open saved simulation' }).locator(`option[value="${cloneId}"]`).waitFor({ state: 'attached' });
   await context.getByText('Saved', { exact: true }).waitFor();

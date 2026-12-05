@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { ArrowRight, ChevronDown, ChevronRight, Minus, Play, Plus, Save, Sigma } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ArrowRight, ChevronDown, ChevronRight, Loader2, Minus, Play, Plus, Save, Sigma } from 'lucide-react';
 import { request } from '../backend.js';
 import { Button, Disclosure, StatusDot } from '../ui/controls.jsx';
 
@@ -39,15 +39,60 @@ export function Group({ title, summary, tone = 'ok', defaultOpen, children }) {
     <div className="flex flex-col gap-2">{children}</div></Disclosure>;
 }
 
-export function SectionHeader({ title, context, kind, busy, dirty, onSave, onOptimise, runLabel, onRun }) {
+// When a section computes by itself, so that its page is never empty. open: a missing result is computed when the page
+// opens (models of a few seconds); live: the result follows every input change (models of about a second). A slower run
+// waits for its button (and the centre shows a ReadyCard). run receives { auto: true } and must not save the inputs.
+export function useAutoRun({ scope, open = false, live = false, ready, hasResult, inputs, busy, run }) {
+  const key = JSON.stringify(inputs ?? null);
+  const seen = useRef(null);  // the page (scope) and the inputs it last opened or ran with
+  const runRef = useRef(run);
+  runRef.current = run;
+  useEffect(() => {
+    if (!ready || busy) return undefined;
+    if (seen.current?.scope !== scope) {
+      seen.current = { scope, key };
+      if (open && !hasResult) runRef.current({ auto: true });
+      return undefined;
+    }
+    if (seen.current.key === key) return undefined;
+    if (!live || !hasResult) { seen.current = { scope, key }; return undefined; }
+    const timer = setTimeout(() => { seen.current = { scope, key }; runRef.current({ auto: true }); }, 600);
+    return () => clearTimeout(timer);
+  }, [scope, ready, busy, key, open, live, hasResult]);
+}
+
+// auto: 'live' when the page follows every change (the run button becomes secondary), 'open' when it computes on open.
+// hasResult false: the centre shows a ReadyCard with the run, so the header does not repeat it.
+export function SectionHeader({ title, context, kind, busy, dirty, onSave, onOptimise, runLabel, onRun, auto = null, hasResult }) {
   return <header className="flex flex-wrap items-center gap-3 border-b border-nv-line px-4 py-2.5">
     <span className="text-[13px] font-medium text-nv-ink-strong">{title}</span>
     <span className="text-[12.5px] text-nv-muted">{context.simulationName} · v {context.version} · {kind}</span>
     <span className="flex-1" />
+    {auto === 'live' && <span role="status" className="inline-flex items-center gap-1.5 text-xs text-nv-muted">
+      {busy ? <><Loader2 size={13} className="animate-spin" aria-hidden="true" />Updating…</> : 'Updates with every change'}</span>}
     <Button disabled={busy || !dirty} onClick={onSave}><Save size={14} aria-hidden="true" /> Save</Button>
     {onOptimise && <Button disabled={busy} onClick={onOptimise}><Sigma size={14} aria-hidden="true" /> Optimise</Button>}
-    <Button variant="primary" disabled={busy} onClick={onRun}><Play size={14} aria-hidden="true" /> {busy ? 'Running…' : runLabel}</Button>
+    {hasResult !== false && <Button variant={auto === 'live' ? 'secondary' : 'primary'} disabled={busy} onClick={() => onRun()}><Play size={14} aria-hidden="true" /> {busy ? 'Running…' : runLabel}</Button>}
   </header>;
+}
+
+// The centre of a section without a result: what the run gives, what is still to check, and the run itself. While the
+// page computes by itself (useAutoRun) it says so instead.
+export function ReadyCard({ title, detail, checks = [], estimate, runLabel, onRun, busy, disabled = false }) {
+  return <section aria-label="Ready to run" className="mx-auto mt-6 flex w-full max-w-[560px] flex-col gap-3.5 rounded-xl border border-nv-edge bg-nv-panel p-5">
+    <h2 className="m-0 text-[15px] font-semibold text-nv-ink-strong">{busy ? 'Computing…' : title}</h2>
+    {detail && <p className="m-0 text-[13px] leading-relaxed text-nv-muted">{detail}</p>}
+    {checks.length > 0 && <ul className="m-0 flex list-none flex-col gap-2 p-0 text-[13px]">
+      {checks.map(([label, state, tone = 'ok']) => <li key={label} className="flex items-center gap-2.5"><StatusDot tone={tone} />{label}
+        <span className={`ml-auto text-[12.5px] ${tone === 'warn' ? 'text-nv-warn-ink' : 'text-nv-muted'}`}>{state}</span></li>)}
+    </ul>}
+    <div className="flex items-center gap-3 border-t border-nv-line pt-3.5">
+      {estimate && <span className="text-[12.5px] text-nv-muted">{estimate}</span>}
+      <span className="flex-1" />
+      <Button variant="primary" disabled={busy || disabled} onClick={() => onRun()}>
+        {busy ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}{busy ? 'Running…' : runLabel}</Button>
+    </div>
+  </section>;
 }
 
 export function SectionLayout({ header, sheet, centre, side }) {

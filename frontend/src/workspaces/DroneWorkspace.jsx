@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { request } from '../backend.js';
 import { formatValue } from '../lib/blade.js';
 import LineChart from '../ui/LineChart.jsx';
 import { Button, Metric, Notice, Segmented, SelectField } from '../ui/controls.jsx';
-import { NeedsVersion, Notes, NumberInput, OptimisationCard, PointTable, SectionHeader, SheetLayout } from './sectionKit.jsx';
+import { NeedsVersion, Notes, NumberInput, OptimisationCard, PointTable, ReadyCard, SectionHeader, SheetLayout, useAutoRun } from './sectionKit.jsx';
 import DroneViewport, { rotorColor } from '../ui/DroneViewport.jsx';
 import RunCard from '../shell/RunCard.jsx';
 import { NoiseCharts, SourceTable } from './acousticsKit.jsx';
@@ -184,6 +184,7 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
   const [sheetOpen, setSheetOpen] = useState(null);
   const [optimisation, setOptimisation] = useState(null);  // the latest optimisation opened from this section
   const [lens, setLens] = useState('performance');
+  const [ranWith, setRanWith] = useState({});  // the inputs each result was computed with: a result is out of date when they differ
 
   const load = useCallback(async () => {
     if (!simulation?.id) return;
@@ -195,6 +196,7 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
       const keep = (saved) => (current) => current || saved?.result || null;  // a run finished meanwhile wins
       setPerformance(keep(runs.performance)); setFlight(keep(runs.flight)); setAcoustics(keep(runs.acoustics));
       setOptimisation(runs.optimisation || null);
+      setRanWith((w) => ({ ...Object.fromEntries(Object.entries(runs).map(([k, r]) => [k, JSON.stringify(r.config)])), ...w }));
       // a new drone project starts from the vehicle type chosen when it was created
       setConfig(stored.revision == null && initialVehicle
         ? { ...stored.config, vehicle: { ...stored.config.vehicle, configuration: initialVehicle } } : stored.config);
@@ -203,6 +205,13 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
   useEffect(() => { setPerformance(null); setFlight(null); setAcoustics(null); load(); }, [load]);
 
   const dirty = useMemo(() => record && config && JSON.stringify(record.config) !== JSON.stringify(config), [record, config]);
+  // every drone run takes a few seconds: a missing result is computed when the page opens, later changes wait for the button
+  const current = view === 'control' ? 'flight' : view === 'acoustics' ? 'acoustics' : 'performance';
+  const canRun = view !== 'structure' || Boolean(config?.vehicle?.arm_tube);
+  const actRef = useRef(null);
+  useAutoRun({ scope: `${simulation?.id}:${view}`, open: canRun, ready: Boolean(config), busy,
+    hasResult: Boolean(view === 'structure' ? performance?.summary?.frame_modes : { flight, acoustics, performance }[current]), inputs: config,
+    run: (options) => actRef.current?.(current, options) });
   if (!simulation) return <NeedsVersion what="The vehicle, power and control data" rotor="propeller" onNavigate={onNavigate} />;
   if (!config) return <div className="grid flex-1 place-items-center p-8 text-[13px] text-nv-muted">{error || 'Loading the drone…'}</div>;
 
@@ -215,15 +224,19 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
     const saved = await request(`/v2/simulations/${simulation.id}/drone`, { config, expected_revision: record.revision ?? null }, 'PUT');
     setRecord(saved); return saved;
   };
-  const act = async (kind) => {
+  // auto: a run started by the page itself (useAutoRun) computes with the inputs on screen without saving them
+  const act = async (kind, { auto = false } = {}) => {
     setBusy(true); setError('');
     try {
-      if (dirty || record.revision == null) await save();
+      if (!auto && (dirty || record.revision == null)) await save();
       if (kind === 'acoustics') setAcoustics(await request(`/v2/simulations/${simulation.id}/drone/acoustics`, body));
       else if (kind === 'flight') setFlight(await request(`/v2/simulations/${simulation.id}/drone/flight`, { ...body, compare }));
       else setPerformance(await request(`/v2/simulations/${simulation.id}/drone/performance`, body));
+      setRanWith((w) => ({ ...w, [kind]: JSON.stringify(config) }));
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   };
+  actRef.current = act;
+  const outdated = (kind, result) => Boolean(result) && ranWith[kind] != null && ranWith[kind] !== JSON.stringify(config);
 
   const exportGazebo = async () => {
     setBusy(true); setError('');
@@ -470,7 +483,8 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
         <Metric label="Broadband" value={formatValue(av.broadband_dba, 3)} unit="dBA" sub={av.speed_m_s ? `${formatValue(av.speed_m_s, 3)} m/s · tilt ${formatValue(av.tilt_deg, 2)}°` : `hover · ${formatValue(av.rpm, 4)} rpm`} />
       </dl>
       <NoiseCharts directivity={acoustics.directivity} spectrum={acoustics.spectrum} angle={av.loudest_angle_deg} angleLabel="from above °" byDistance={acoustics.by_distance} />
-    </> : <p className="m-0 text-[13px] text-nv-muted">Compute the noise of the vehicle in hover or in forward flight.</p>)
+    </> : <ReadyCard title="Ready to compute the noise" detail="The noise of the vehicle in hover or in forward flight: directivity, spectrum, tones and broadband."
+      estimate="A few seconds" runLabel="Compute noise" onRun={() => act('acoustics')} busy={busy} />)
     : view === 'control'
     ? (flight ? <>
       <dl className="m-0 grid grid-cols-2 gap-4 rounded-lg border border-nv-line p-4 lg:grid-cols-4">
@@ -487,7 +501,8 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
         yaw rate at the end {formatValue(metrics.failure_final_yaw_rate_deg_s, 3)} °/s.</Notice>}
       {flight.comparison && <Comparison flight={flight} />}
       {flightCharts(flight)}
-    </> : <p className="m-0 text-[13px] text-nv-muted">Simulate the scenario to see the closed-loop response, the margins and the motor commands.</p>)
+    </> : <ReadyCard title="Ready to simulate the flight" detail="The closed-loop response to the scenario, the margins and the motor commands."
+      estimate="A few seconds" runLabel="Simulate" onRun={() => act('flight')} busy={busy} />)
     : (performance ? <>
       <dl className="m-0 grid grid-cols-2 gap-4 rounded-lg border border-nv-line p-4 lg:grid-cols-4">
         <Metric label="Hover endurance" value={formatValue(summary.hover_endurance_min, 3)} unit="min" sub={`battery ${formatValue(summary.hover_current_a, 3)} A`} />
@@ -496,7 +511,8 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
         <Metric label="Best range" value={summary.best_range_km == null ? '—' : formatValue(summary.best_range_km, 3)} unit="km" sub={summary.best_range_speed_m_s == null ? '' : `at ${formatValue(summary.best_range_speed_m_s, 3)} m/s`} />
       </dl>
       {performanceCharts(performance)}
-    </> : <p className="m-0 text-[13px] text-nv-muted">Compute the performance to see hover, endurance and forward flight.</p>);
+    </> : <ReadyCard title="Ready to compute the performance" detail="Hover, endurance and forward flight of the vehicle with this propeller, motor and battery."
+      estimate="A few seconds" runLabel="Compute performance" onRun={() => act('performance')} busy={busy} />);
 
   const card = (title, rows, note, warn) => <div className={`flex flex-col gap-1.5 rounded-lg border p-3 text-[13px] ${warn ? 'border-nv-warn/50' : 'border-nv-line'}`}>
     <span className="font-medium text-nv-ink-strong">{title}</span>
@@ -507,7 +523,8 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
   const worst = performance ? performance.flight.reduce((a, r) => (r.interference_power_w > (a?.interference_power_w ?? -Infinity) ? r : a), null) : null;
   const lensView = lens === 'cruise' && !vtolOut ? 'performance' : lens;
   const sheetViews = [['performance', 'Performance'], ['aerodynamics', 'Aerodynamics'], ...(vtolOut ? [['cruise', 'Cruise (wing)']] : [])];
-  const vehicleCentre = !performance ? <p className="m-0 text-[13px] text-nv-muted">Compute the performance to see hover, endurance, forward flight and the aerodynamics.</p>
+  const vehicleCentre = !performance ? <ReadyCard title="Ready to compute the performance" detail="Hover, endurance, forward flight and the aerodynamics of the vehicle."
+      estimate="A few seconds" runLabel="Compute performance" onRun={() => act('performance')} busy={busy} />
     : lensView === 'aerodynamics' ? <>
       <dl className="m-0 grid grid-cols-2 gap-4 rounded-lg border border-nv-line p-4 lg:grid-cols-4">
         <Metric label="Vortex-ring state, vertical" value={formatValue(summary.vortex_ring_descent_m_s[0], 2)} unit="m/s" sub={`onset; deepest ${formatValue(summary.vortex_ring_descent_m_s[1], 2)} m/s`} />
@@ -536,10 +553,10 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
     </>;
   const optimisationCard = <OptimisationCard kept={optimisation} section="drone" simulationId={simulation.id} view={section} label="Drone" busy={busy}
     onApplied={async (out) => { await onApplied?.(out); load(); }} onShowWorkflow={onShowWorkflow} onError={setError} />;
-  const runCard = <RunCard title="Latest performance" when="" stale={dirty && !!performance} onRun={() => act('performance')}
+  const runCard = <RunCard title="Latest performance" when="" stale={outdated('performance', performance)} onRun={() => act('performance')}
     metrics={summary ? [['Hover', formatValue(summary.hover_endurance_min, 3), 'min'], ['Throttle', formatValue(summary.hover_throttle * 100, 3), '%'],
       [vtolOut ? 'Mission' : 'Range', formatValue(vtolOut ? vtolOut.summary.mission_range_km : summary.best_range_km, 3), 'km']] : null}
-    empty="Not computed yet: Compute performance." />;
+    empty="Not run yet." />;
   const viewport = <div className="aspect-square w-full shrink-0 overflow-hidden rounded-lg border border-nv-line">
     <DroneViewport rotors={performance?.vehicle?.rotors || layoutRotors(v.configuration, v.arm_length_m)} armLength={v.arm_length_m}
       propellerDiameter={(designGeometry && !parametric ? designGeometry.diameter_m : p.geometry.diameter_m) || 0.25}
@@ -556,7 +573,9 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
         `Available control authority index (Du et al. 2015), intact ${formatValue(summary.control_authority_index, 3)}.`)}
       {card('Control authority at hover', [['roll', `${formatValue(summary.max_roll_moment_nm, 3)} N·m`], ['pitch', `${formatValue(summary.max_pitch_moment_nm, 3)} N·m`], ['yaw', `${formatValue(summary.max_yaw_moment_nm, 3)} N·m`]])}
     </>;
-  const structureCentre = !summary?.frame_modes ? <p className="m-0 text-[13px] text-nv-muted">{v.arm_tube ? 'Compute the frame to see its modes against the rotor bands.' : 'Give the arm tube in Arms to compute the frame.'}</p> : <>
+  const structureCentre = !summary?.frame_modes ? <ReadyCard title="Ready to compute the frame" detail="The modes of arms and body against the rotor bands, the arm stress and deflection."
+      checks={[['Arm tube', v.arm_tube ? 'given' : 'give it in Arms', v.arm_tube ? 'ok' : 'warn']]} estimate="A few seconds" runLabel="Compute frame"
+      onRun={() => act('performance')} busy={busy} disabled={!v.arm_tube} /> : <>
     <dl className="m-0 grid grid-cols-2 gap-4 rounded-lg border border-nv-line p-4 lg:grid-cols-4">
       <Metric label="First frame mode" value={formatValue(summary.frame_first_mode_hz, 3)} unit="Hz" sub={summary.frame_modes[0]?.kind} />
       <Metric label="Modes in a rotor band" value={`${summary.frame_modes_in_band} / ${summary.frame_modes.length}`} sub={`1P ${formatValue(summary.hover_rpm / 60, 3)}–${formatValue(summary.rotor_frequency_max_hz, 3)} Hz`} />
@@ -579,7 +598,8 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
     return <SheetLayout
       header={<SectionHeader title={structure ? 'Structure · frame' : 'System · vehicle'} context={context} kind="drone" busy={busy} dirty={dirty}
         onSave={() => save().catch((e) => setError(e.message))} onOptimise={onOpenWorkflow ? optimise : null}
-        runLabel={structure ? 'Compute frame' : 'Compute performance'} onRun={() => act('performance')} />}
+        runLabel={structure ? 'Compute frame' : 'Compute performance'} onRun={() => act('performance')} auto={canRun ? 'open' : null}
+        hasResult={Boolean(structure ? summary?.frame_modes : performance)} />}
       title={structure ? 'Frame' : 'Vehicle'} sections={sections} open={open} onOpen={(id) => { setSheetOpen(id); if (id === 'wing' && vtolOut) setLens('cruise'); }}
       views={structure ? null : sheetViews} view={lensView} onView={setLens}
       centre={<>{error && <Notice tone="err">{error}</Notice>}{structure ? structureCentre : vehicleCentre}</>}
@@ -605,19 +625,20 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
   const sections = view === 'propulsion' ? powerSections : view === 'acoustics' ? acousticsSections : controlSections;
   const openId = sections.some((x) => x.id === sheetOpen) ? sheetOpen : sections[0].id;
   const pageRun = view === 'control'
-    ? <RunCard title="Latest flight" when="" stale={dirty && !!flight} onRun={() => act('flight')} empty="Not simulated yet: Simulate."
+    ? <RunCard title="Latest flight" when="" stale={outdated('flight', flight)} onRun={() => act('flight')} empty="Not run yet."
       metrics={flight ? [['Roll PM', formatValue(flight.margins?.roll_rate_phase_margin_deg ?? flight.margins?.roll_input_phase_margin_deg, 3), '°'],
         ['Saturated', formatValue(flight.metrics?.saturation_pct, 2), '%'],
         [flight.metrics?.tracking_error_rms_m != null ? 'Track RMS' : 'Gust drift', formatValue(flight.metrics?.tracking_error_rms_m ?? flight.metrics?.gust_drift_m, 3), 'm']] : null} />
     : view === 'acoustics'
-      ? <RunCard title="Latest noise" when="" stale={dirty && !!acoustics} onRun={() => act('acoustics')} empty="Not computed yet: Compute noise."
+      ? <RunCard title="Latest noise" when="" stale={outdated('acoustics', acoustics)} onRun={() => act('acoustics')} empty="Not run yet."
         metrics={acoustics ? [['Loudest', formatValue(acoustics.values.overall_dba, 3), 'dBA'], ['Below', formatValue(acoustics.values.below_dba, 3), 'dBA'],
           ['Tones', formatValue(acoustics.values.tonal_dba, 3), 'dBA']] : null} />
       : runCard;
   return <SheetLayout
     header={<SectionHeader title={titles[view]} context={context} kind="drone" busy={busy} dirty={dirty}
       onSave={() => save().catch((e) => setError(e.message))} onOptimise={onOpenWorkflow ? optimise : null}
-      runLabel={runKind === 'flight' ? 'Simulate' : runKind === 'acoustics' ? 'Compute noise' : 'Compute performance'} onRun={() => act(runKind)} />}
+      runLabel={runKind === 'flight' ? 'Simulate' : runKind === 'acoustics' ? 'Compute noise' : 'Compute performance'} onRun={() => act(runKind)} auto="open"
+      hasResult={Boolean({ flight, acoustics, performance }[runKind])} />}
     title={{ propulsion: 'Motor and battery', acoustics: 'Noise', control: 'Flight control' }[view]} sections={sections} open={openId} onOpen={setSheetOpen}
     centre={<>{error && <Notice tone="err">{error}</Notice>}{centre}</>}
     side={<>

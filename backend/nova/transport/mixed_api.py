@@ -40,6 +40,8 @@ class NeutralProjectRequest(Request):
     name: str = Field(min_length=1, max_length=120)
     id: str | None = None
     expected_revision: int | None = Field(None, ge=0, strict=True)
+    # what the project designs (chosen at creation): it decides the sections, so it travels with the project and its archive
+    project_type: Literal['hawt', 'vawt', 'marine', 'propeller', 'drone', 'workflow'] | None = None
 
 
 class TypedSimulationRequest(NeutralProjectRequest):
@@ -117,7 +119,8 @@ def get_project(project_id: str):
 def save_project(request: NeutralProjectRequest):
     try:
         previous = project(request.id) if request.id else {}
-        return library.save('project', {**previous, 'schema_version': 2, 'name': request.name},
+        typed_project = {'project_type': request.project_type} if request.project_type else {}  # absent: keep the stored one
+        return library.save('project', {**previous, 'schema_version': 2, 'name': request.name, **typed_project},
                             request.id, request.expected_revision)
     except ERRORS as exc:
         raise invalid(exc) from exc

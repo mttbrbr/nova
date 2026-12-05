@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { request } from '../backend.js';
 import { formatValue } from '../lib/blade.js';
 import LineChart from '../ui/LineChart.jsx';
 import { Metric, Notice, SelectField } from '../ui/controls.jsx';
-import { Group, NeedsVersion, Notes, NumberInput, PointTable, SectionHeader, SectionLayout } from './sectionKit.jsx';
+import { Group, NeedsVersion, Notes, NumberInput, PointTable, ReadyCard, SectionHeader, SectionLayout, useAutoRun } from './sectionKit.jsx';
 import { NoiseCharts, SourceTable } from './acousticsKit.jsx';
 
 // Air-propeller project sections: System = requirements (thrust at flight speeds, limits), Power = motor and supply,
@@ -34,6 +34,13 @@ export default function PropellerWorkspace({ context, view = 'system', canonical
   }, [simulation?.id]);
   useEffect(() => { setResults({}); load(); }, [load]);
   const dirty = useMemo(() => record && config && JSON.stringify(record.config) !== JSON.stringify(config), [record, config]);
+  // the requirements check answers in about a second and follows every change; the motor map and the installation take a
+  // few seconds: computed when the page opens without a result
+  const current = { system: 'requirements', power: 'motor', dynamics: 'installation', acoustics: 'installation' }[view];
+  const autoMode = current === 'requirements' ? 'live' : 'open';
+  const actRef = useRef(null);
+  useAutoRun({ scope: `${simulation?.id}:${view}`, open: true, live: autoMode === 'live', ready: Boolean(config), busy,
+    hasResult: Boolean(results[current]), inputs: config, run: (options) => actRef.current?.(options) });
 
   if (!simulation) return <NeedsVersion what="The requirements and the motor" rotor="propeller" onNavigate={onNavigate} />;
   if (!config) return <div className="grid flex-1 place-items-center p-8 text-[13px] text-nv-muted">{error || 'Loading the propeller sections…'}</div>;
@@ -46,15 +53,17 @@ export default function PropellerWorkspace({ context, view = 'system', canonical
     setRecord(saved); return saved;
   };
   const run = { system: 'requirements', power: 'motor', dynamics: 'installation', acoustics: 'installation' }[view];
-  const act = async () => {
+  // auto: a run started by the page itself (useAutoRun) computes with the inputs on screen without saving them
+  const act = async ({ auto = false } = {}) => {
     setBusy(true); setError('');
     try {
-      if (dirty || record.revision == null) await save();
+      if (!auto && (dirty || record.revision == null)) await save();
       const body = { config, canonical: canonical?.stations?.length ? canonical : null, airfoil };
       const out = await request(`/v2/simulations/${simulation.id}/propeller/${run}`, body);
       setResults((r) => ({ ...r, [run]: out }));
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   };
+  actRef.current = act;
 
   const sheet = view === 'system' ? <>
     <Group title="Operating points" summary={`${points.length} points`} defaultOpen>
@@ -123,7 +132,8 @@ export default function PropellerWorkspace({ context, view = 'system', canonical
             <td className="py-1.5 text-right font-mono">{r.propeller_efficiency == null ? '—' : formatValue(r.propeller_efficiency, 3)}</td>
             <td className="py-1.5 text-right font-mono">{r.overall_efficiency == null ? '—' : formatValue(r.overall_efficiency, 3)}</td>
             <td className="py-1.5 text-right font-mono">{formatValue(r.thrust_margin_pct, 3)} %</td></>}</tr>)}</tbody></table>
-    </> : <p className="m-0 text-[13px] text-nv-muted">Check the requirements with the propeller and the motor of this version.</p>;
+    </> : <ReadyCard title="Ready to check the requirements" detail="Whether the propeller and the motor of this version give the thrust of every operating point within the limits."
+      runLabel="Check requirements" onRun={act} busy={busy} />;
   } else if (view === 'power') {
     const curves = out?.curves || [];
     const maxCurrent = Math.max(1, ...curves.flatMap((c) => c.rows.map((r) => r.current_a)));
@@ -132,7 +142,8 @@ export default function PropellerWorkspace({ context, view = 'system', canonical
         series={curves.map((c, i) => ({ id: `t${i}`, label: `${formatValue(c.speed_m_s, 3)} m/s`, color: PALETTE[i % PALETTE.length], points: c.rows.map((r) => ({ x: r.current_a, y: r.thrust_n })) }))} />
       <LineChart title="Thrust against throttle" unit="N" xLabel="throttle" xDomain={[0.3, 1]} xTicks={ticks(0.3, 1)} legend
         series={curves.map((c, i) => ({ id: `u${i}`, label: `${formatValue(c.speed_m_s, 3)} m/s`, color: PALETTE[i % PALETTE.length], points: c.rows.map((r) => ({ x: r.throttle, y: r.thrust_n })) }))} />
-    </div> : <p className="m-0 text-[13px] text-nv-muted">Compute what the motor and the propeller deliver together, from part to full throttle.</p>;
+    </div> : <ReadyCard title="Ready to compute the motor map" detail="What the motor and the propeller deliver together, from part to full throttle."
+      estimate="A few seconds" runLabel="Compute motor map" onRun={act} busy={busy} />;
   } else if (view === 'dynamics') {
     const v = out?.values;
     const rot = out?.rotation || [];
@@ -144,7 +155,8 @@ export default function PropellerWorkspace({ context, view = 'system', canonical
       </dl>
       <LineChart title="Blade thrust around the revolution" unit="N" xLabel="azimuth °" xDomain={[0, 360]} xTicks={[0, 180, 360]}
         series={[{ id: 'b', color: ORANGE, points: rot.map((r) => ({ x: r.azimuth_deg, y: r.blade_thrust_n })) }]} />
-    </> : <p className="m-0 text-[13px] text-nv-muted">Solve the propeller at an angle to the flow for the once-per-revolution load.</p>;
+    </> : <ReadyCard title="Ready to solve the installation" detail="The propeller at an angle to the flow: the once-per-revolution load on each blade."
+      estimate="A few seconds" runLabel="Solve installation" onRun={act} busy={busy} />;
   } else {
     const v = out?.values;
     centre = out ? <>
@@ -156,7 +168,8 @@ export default function PropellerWorkspace({ context, view = 'system', canonical
         <Metric label="Operating point" value={v.point} sub={`${formatValue(v.shaft_angle_deg, 2)}° to the flow`} />
       </dl>
       <NoiseCharts directivity={out.directivity} spectrum={out.spectrum} angle={v.loudest_angle_deg} />
-    </> : <p className="m-0 text-[13px] text-nv-muted">Compute the noise of the propeller at the chosen operating point.</p>;
+    </> : <ReadyCard title="Ready to compute the noise" detail="Tones and broadband noise of the propeller at the chosen operating point, with directivity and spectrum."
+      estimate="A few seconds" runLabel="Compute noise" onRun={act} busy={busy} />;
   }
   side = out?.notes ? <>{view === 'acoustics' && <SourceTable sources={out.spectrum?.sources} />}<Notes notes={out.notes} /></> : <p className="m-0 text-xs text-nv-muted">The blade comes from the Rotor section of this version
     {canonical?.diameter_m ? ` (Ø ${formatValue(canonical.diameter_m * 1000, 3)} mm, ${canonical.blades} blades)` : ''}.</p>;
@@ -165,7 +178,7 @@ export default function PropellerWorkspace({ context, view = 'system', canonical
   const labels = { requirements: 'Check requirements', motor: 'Compute motor map', installation: view === 'acoustics' ? 'Compute noise' : 'Solve installation' };
   return <SectionLayout
     header={<SectionHeader title={titles[view]} context={context} kind="propeller" busy={busy} dirty={dirty}
-      onSave={() => save().catch((e) => setError(e.message))} onOptimise={null} runLabel={labels[run]} onRun={act} />}
+      onSave={() => save().catch((e) => setError(e.message))} onOptimise={null} runLabel={labels[run]} onRun={act} auto={autoMode} hasResult={Boolean(out)} />}
     sheet={sheet}
     centre={<>{error && <Notice tone="err">{error}</Notice>}{centre}</>}
     side={side} />;

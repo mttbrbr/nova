@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { request } from '../backend.js';
 import { formatValue } from '../lib/blade.js';
 import LineChart from '../ui/LineChart.jsx';
 import { Metric, Notice, Segmented, SelectField } from '../ui/controls.jsx';
 import RunCard from '../shell/RunCard.jsx';
 import RotorViewport from '../ui/RotorViewport.jsx';
-import { NeedsVersion, Notes, NumberInput, OptimisationCard, SectionHeader, SheetLayout, savedAt } from './sectionKit.jsx';
+import { NeedsVersion, Notes, NumberInput, OptimisationCard, ReadyCard, SectionHeader, SheetLayout, savedAt, useAutoRun } from './sectionKit.jsx';
 import { NoiseCharts, SourceTable } from './acousticsKit.jsx';
 
 // Wind-turbine project sections (HAWT and VAWT): System = site and turbine, Power = drivetrain, power curve, energy and
@@ -33,6 +33,7 @@ export default function WindWorkspace({ context, view = 'system', onOpenWorkflow
   const [dynamics, setDynamics] = useState(null);
   const [noise, setNoise] = useState(null);
   const [times, setTimes] = useState({});  // when each result was computed (saved with the version)
+  const [ranWith, setRanWith] = useState({});  // the inputs each result was computed with: a result is out of date when they differ
   const [optimisation, setOptimisation] = useState(null);  // the latest optimisation opened from this section
   const [sheetOpen, setSheetOpen] = useState(null);
   const [lens, setLens] = useState('curve');
@@ -47,11 +48,18 @@ export default function WindWorkspace({ context, view = 'system', onOpenWorkflow
       const keep = (saved) => (current) => current || saved?.result || null;  // a run finished meanwhile wins
       setSite(keep(runs.site)); setPower(keep(runs.power)); setDynamics(keep(runs.dynamics)); setNoise(keep(runs.acoustics));
       setTimes((t) => ({ ...Object.fromEntries(Object.entries(runs).map(([k, r]) => [k, r.at])), ...t }));
+      setRanWith((w) => ({ ...Object.fromEntries(Object.entries(runs).map(([k, r]) => [k, JSON.stringify(r.config)])), ...w }));
       setOptimisation(runs.optimisation || null);
     } catch (e) { setError(e.message); }
   }, [simulation?.id, turbine]);
   useEffect(() => { setSite(null); setPower(null); setDynamics(null); setNoise(null); load(); }, [load]);
   const dirty = useMemo(() => record && config && JSON.stringify(record.config) !== JSON.stringify(config), [record, config]);
+  // quick runs compute by themselves (site and HAWT power follow every change); the step simulation waits for its button
+  const current = view === 'acoustics' ? 'acoustics' : view === 'dynamics' ? 'dynamics' : view === 'power' ? 'power' : 'site';
+  const autoMode = { site: 'live', power: spec?.kind === 'hawt' ? 'live' : 'open', acoustics: 'open', dynamics: null }[current];
+  const actRef = useRef(null);
+  useAutoRun({ scope: `${simulation?.id}:${current}`, open: Boolean(autoMode), live: autoMode === 'live', ready: Boolean(config && turbine), busy,
+    hasResult: Boolean({ site, power, dynamics, acoustics: noise }[current]), inputs: config, run: (options) => actRef.current?.(options) });
 
   if (!simulation) return <NeedsVersion what="The site and power data" onNavigate={onNavigate} />;
   if (!turbine) return <div className="mx-auto mt-16 max-w-xl p-6"><Notice tone="info">This version is not a wind turbine of the rotor engine: open a
@@ -66,15 +74,18 @@ export default function WindWorkspace({ context, view = 'system', onOpenWorkflow
     setRecord(saved); return saved;
   };
   const run = view === 'acoustics' ? 'acoustics' : view === 'dynamics' ? 'dynamics' : view === 'power' ? 'power' : 'site';
-  const act = async () => {
+  // auto: a run started by the page itself (useAutoRun) computes with the inputs on screen without saving them
+  const act = async ({ auto = false } = {}) => {
     setBusy(true); setError('');
     try {
-      if (dirty || record.revision == null) await save();
+      if (!auto && (dirty || record.revision == null)) await save();
       const out = await request(`/v2/simulations/${simulation.id}/wind/${run}`, { config });
       ({ site: setSite, power: setPower, dynamics: setDynamics, acoustics: setNoise })[run](out);
       setTimes((t) => ({ ...t, [run]: new Date().toISOString() }));
+      setRanWith((w) => ({ ...w, [run]: JSON.stringify(config) }));
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   };
+  actRef.current = act;
   // Optimise: the LCOE optimisation template with this version's rotor (any of its values can be a variable).
   const optimise = async () => {
     setBusy(true); setError('');
@@ -188,7 +199,8 @@ export default function WindWorkspace({ context, view = 'system', onOpenWorkflow
           xTicks={ticks(Math.floor(Math.min(...site.profile.map((r) => r.mean_wind_m_s))), Math.ceil(Math.max(...site.profile.map((r) => r.mean_wind_m_s))))}
           series={[{ id: 'z', color: ORANGE, points: site.profile.map((r) => ({ x: r.mean_wind_m_s, y: r.height_m })) }]} />
       </div>
-    </> : <p className="m-0 text-[13px] text-nv-muted">Compute the site for the wind at hub height, its distribution and the class check.</p>;
+    </> : <ReadyCard title="Ready to compute the site" detail="The wind at hub height, its distribution over the year and the turbine class check."
+      runLabel="Compute site" onRun={act} busy={busy} />;
   } else if (view === 'power') {
     const v = power?.values;
     const rows = power?.rows || [];
@@ -213,7 +225,8 @@ export default function WindWorkspace({ context, view = 'system', onOpenWorkflow
           xTicks={ticks(power.cp_curve[0]?.tip_speed_ratio ?? 0, power.cp_curve[power.cp_curve.length - 1]?.tip_speed_ratio ?? 1)}
           series={[{ id: 'cp', color: VIOLET, points: power.cp_curve.map((r) => ({ x: r.tip_speed_ratio, y: r.CP })) }]} />
       </div>}
-    </> : <p className="m-0 text-[13px] text-nv-muted">Compute the power curve for the energy, the capacity factor and the cost.</p>;
+    </> : <ReadyCard title="Ready to compute the power curve" detail="The power curve, the annual energy, the capacity factor and, with the costs, the LCOE."
+      estimate={hawt ? null : 'A few seconds'} runLabel="Compute power curve" onRun={act} busy={busy} />;
   } else {
     const v = dynamics?.values;
     const series = dynamics?.series || [];
@@ -237,7 +250,9 @@ export default function WindWorkspace({ context, view = 'system', onOpenWorkflow
         <LineChart title="Wind speed" unit="m/s" xLabel="time s" xDomain={[0, end]} xTicks={ticks(0, end)}
           series={[{ id: 'v', color: CYAN, points: series.map((r) => ({ x: r.time_s, y: r.wind_speed })) }]} />
       </div>
-    </> : <p className="m-0 text-[13px] text-nv-muted">Simulate the wind step through rated for the controller response and its margins.</p>;
+    </> : <ReadyCard title="Ready to simulate the wind step" detail="A gust through rated wind: rotor speed, pitch and power in time, the overshoot, the settling and the pitch-loop margins."
+      checks={[['Controller', 'kω² torque + pitch PI'], ['Rotor inertia', d.rotor_inertia_kg_m2 == null ? 'from the default blade layup' : 'given',
+        d.rotor_inertia_kg_m2 == null ? 'warn' : 'ok']]} estimate="About 10 s" runLabel="Simulate" onRun={act} busy={busy} />;
   }
 
   if (view === 'acoustics') {
@@ -252,7 +267,8 @@ export default function WindWorkspace({ context, view = 'system', onOpenWorkflow
       <NoiseCharts angleLabel="from downwind °" angle={0}
         directivity={noise.around.map((r) => ({ angle_deg: r.angle_deg, overall_dba: r.overall_dba, broadband_dba: r.overall_dba, tonal_dba: -100 }))}
         spectrum={noise.spectrum} byDistance={noise.by_distance.map((r) => ({ distance_m: Math.max(r.distance_m, 2), overall_dba: r.overall_dba }))} />
-    </> : <p className="m-0 text-[13px] text-nv-muted">Compute the noise of the rotor at a wind speed.</p>;
+    </> : <ReadyCard title="Ready to compute the noise" detail="The sound power of the rotor, the level at the IEC position, the spectrum and the directivity."
+      runLabel="Compute noise" onRun={act} busy={busy} />;
   }
   const titles = { acoustics: 'Acoustics · rotor noise', system: 'System · site and turbine', power: 'Power · drivetrain, power curve and energy', dynamics: 'Dynamics · control through rated' };
   const labels = { acoustics: 'Compute noise', site: 'Compute site', power: 'Compute power curve', dynamics: 'Simulate' };
@@ -265,9 +281,10 @@ export default function WindWorkspace({ context, view = 'system', onOpenWorkflow
       ['Phase m.', rv.pitch_loop_phase_margin_deg == null ? '—' : formatValue(rv.pitch_loop_phase_margin_deg, 3), '°']],
     acoustics: [['L_WA', formatValue(rv.sound_power_dba, 3), 'dBA'], ['IEC pos.', formatValue(rv.reference_level_dba, 3), 'dBA'], ['Tip', formatValue(rv.tip_speed_m_s, 3), 'm/s']],
   }[view];
+  const stale = Boolean(result) && ranWith[run] != null && ranWith[run] !== JSON.stringify(config);
   const side = <>
-    <RunCard title="Latest run" when={result ? savedAt(times[run]) : ''} stale={dirty && !!result} onRun={act} runDisabled={busy || (view === 'dynamics' && !hawt)}
-      metrics={metrics} empty={`Not computed yet: ${labels[run]}.`} />
+    <RunCard title="Latest run" when={result ? savedAt(times[run]) : ''} stale={stale} onRun={act} runDisabled={busy || (view === 'dynamics' && !hawt)}
+      metrics={metrics} empty="Not run yet." />
     {result && <p className="m-0 -mt-3 text-xs text-nv-muted">Saved with the version: change section and it is still here.</p>}
     {hawt && <div className="aspect-[4/3] w-full shrink-0 overflow-hidden rounded-lg border border-nv-line">
       <RotorViewport spec={spec} hubHeight={s.hub_height_m} /></div>}
@@ -289,7 +306,7 @@ export default function WindWorkspace({ context, view = 'system', onOpenWorkflow
   return <SheetLayout
     header={<SectionHeader title={titles[view]} context={context} kind={spec.kind} busy={busy || (view === 'dynamics' && !hawt)} dirty={dirty}
       onSave={() => save().catch((e) => setError(e.message))} onOptimise={onOpenWorkflow && hawt ? optimise : null}
-      runLabel={labels[run]} onRun={act} />}
+      runLabel={labels[run]} onRun={act} auto={autoMode} hasResult={view === 'dynamics' && !hawt ? undefined : Boolean(result)} />}
     title={{ system: 'Site and turbine', power: 'Power', dynamics: 'Control', acoustics: 'Noise' }[view]} sections={sections} open={openId} onOpen={setSheetOpen}
     views={view === 'power' && power ? [['curve', 'Power curve'], ['energy', 'Energy']] : null} view={lens} onView={setLens}
     centre={<>{error && <Notice tone="err">{error}</Notice>}{centre}</>}
