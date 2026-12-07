@@ -127,6 +127,38 @@ def test_layouts_hubs_and_options(tmp_path):
     assert gr['outputs'][-1] == 'rotor.mov'
 
 
+def small_drone_rotor():
+    """The default helicopter drone of the interface: the parametric 254 mm two-blade propeller, hingeless hub, rotor speed
+    and blade mass estimated (≈ 18 000 rpm, 3.1 g blades for 26 N of thrust)."""
+    from nova.application import drone
+    config = drone.default()
+    config['vehicle']['configuration'] = 'single'
+    config['propeller']['source'] = 'parametric'
+    spec, _ = drone.propeller_spec(config)
+    geometry, _ = rotorcraft.blade(spec)
+    head = {**helicopter.HEAD, **helicopter.HUB_PRESETS['hingeless'], 'hub_type': 'hingeless'}
+    return geometry, head, 25.736243649393735 / helicopter.G
+
+
+def test_small_fast_rotor_tolerances_follow_the_blade_loads(tmp_path):
+    """Regression: the initial derivatives of a small, light, fast rotor did not converge with tolerances scaled by the
+    thrust alone (the residual left by the blade centrifugal force, ≈ 1 N, against a 0.026 N tolerance)."""
+    geometry, head, mass = small_drone_rotor()
+    info = mbdyn_case.write(tmp_path, geometry, head, mass, 'single')
+    deck = (tmp_path / 'rotor.mbd').read_text()
+    omega = info['omega_rad_s']
+    assert omega * 30 / math.pi == pytest.approx(18029, rel=0.01)
+    blade_mass = helicopter.analyse(geometry, head, mass)['values']['blade_mass_kg']
+    centrifugal = blade_mass * omega**2 * (0.10 * geometry['radius_m'] + geometry['radius_m']) / 2
+    assert info['load_scale_n'] == pytest.approx(centrifugal) and centrifugal > 20 * info['closed_form']['thrust_per_rotor_n']
+    assert 'derivatives coefficient: auto;' in deck
+    assert float(re.search(r'derivatives tolerance: ([\d.e+-]+);', deck)[1]) == pytest.approx(1e-2 * centrifugal)
+    assert float(re.search(r'\ttolerance: ([\d.e+-]+);', deck)[1]) == pytest.approx(1e-6 * centrifugal)
+    # the full-size rotor keeps the same rule
+    big = mbdyn_case.write(tmp_path / 'big', uh60_like(), HEAD, 7500)
+    assert big['load_scale_n'] == pytest.approx(116 * (258 * math.pi / 30)**2 * (0.0466 * R + R) / 2)
+
+
 def test_invalid_cases(tmp_path):
     with pytest.raises(mbdyn_case.MBDynCaseError, match='body'):
         mbdyn_case.write(tmp_path, uh60_like(), HEAD, 7500, case='ground_resonance')
@@ -291,6 +323,21 @@ def test_real_mbdyn_hover_matches_the_closed_form(tmp_path):
     ideal = closed['main_rotor_torque_nm'] * omega - (helicopter.KAPPA - 1) * induced
     assert out['power_w'] == pytest.approx(ideal, rel=0.05)
     shutil.rmtree(tmp_path / 'runs', ignore_errors=True)
+
+
+@pytest.mark.skipif(not os.environ.get('NOVA_MBDYN'), reason='set NOVA_MBDYN to the mbdyn executable to run MBDyn')
+def test_real_mbdyn_small_fast_rotor_runs(tmp_path):
+    geometry, head, mass = small_drone_rotor()
+    source = tmp_path / 'case'
+    info = mbdyn_case.write(source, geometry, head, mass, 'single')
+    output = execute_adapter(MBDynAdapter(), AdapterConfiguration(Path(os.environ['NOVA_MBDYN'])),
+                             {'case_directory': str(source), 'case': 'hover'}, tmp_path / 'runs')
+    out = mbdyn_case.results_from_texts(output['data']['texts'], json.loads(output['data']['info']))
+    closed = info['closed_form']
+    # the propeller blade is pitched 47° at the root: inboard it stalls in MBDyn's table, not in the linear closed form
+    assert out['thrust_n'] == pytest.approx(closed['thrust_per_rotor_n'], rel=0.08)
+    assert out['coning_deg'] == pytest.approx(closed['coning_deg'], rel=0.15)
+    assert out['flap_frequency_per_rev'] == pytest.approx(closed['flap_frequency_per_rev'], rel=0.02)
 
 
 @pytest.mark.skipif(not os.environ.get('NOVA_MBDYN'), reason='set NOVA_MBDYN to the mbdyn executable to run MBDyn')

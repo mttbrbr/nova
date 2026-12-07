@@ -169,6 +169,19 @@ def _model(rotor, head, mass_kg, layout, density, closed):
             'mass': float(mass_kg), 'density': float(density), 'layout': layout}
 
 
+# Residuals are forces: the tolerances follow the largest load of the rotor, the blade centrifugal force or the thrust
+# (a 0.25 m drone rotor at 18 000 rpm pulls ≈ 800 N per 3 g blade for 26 N of thrust). The initial-derivatives solution
+# only refines momenta and reactions of a consistent start; its coefficient is chosen by MBDyn ("auto").
+RESIDUAL_TOLERANCE = 1e-6
+DERIVATIVES_TOLERANCE = 1e-2
+
+
+def load_scale(m):
+    """Largest load (N) of the rotor: thrust per rotor or the centrifugal force of a blade, uniform from the inner hinge."""
+    centrifugal = m['mb'] * m['omega']**2 * (m['inner'] + m['R']) / 2
+    return max(m['values']['thrust_per_rotor_n'], centrifugal, 1e-3)
+
+
 def _blade_frames(psi0, sign, precone):
     """Unit vectors of a blade at azimuth ψ₀ (in the rotation direction): radial (coned), lead (direction of motion),
     up (normal to the coned span), and the flap, lag and pitch hinge axes (positive flap up, lag back, pitch nose up)."""
@@ -203,7 +216,7 @@ def _deck(m, *, case, aero, revolutions, steps, cyclic, inflow, gauss, labels, f
     node(1, 'static', np.zeros(3), 'eye', np.zeros(3), np.zeros(3))
     joint('\tjoint: 1, clamp, 1, node, node;')
     craft = 1
-    scale = max(m['values']['thrust_per_rotor_n'], 1e-3)
+    scale = load_scale(m)
     if support:
         sup = m['h']['support']
         f_body = sup.get('body_frequency_hz')
@@ -348,13 +361,13 @@ def _deck(m, *, case, aero, revolutions, steps, cyclic, inflow, gauss, labels, f
     if aero is not None:
         air = ['\tc81 data: 1, "nova_polar.c81", free format;',
                f'\tair properties: {_f(m["density"])}, {_f(SOUND_SPEED)}, 1., 0., 0., const, {_f(forward_speed)};']
-    tolerance = 1e-6 * scale
+    tolerance = RESIDUAL_TOLERANCE * scale
     text = [f'# Nova rotor head, {case}{" (no aerodynamics: natural frequencies)" if aero is None else ""}',
             f'# rotor speed {_f(omega)} rad/s, {revolutions} revolutions of {steps} steps',
             'begin: data;', '\tproblem: initial value;', 'end: data;', '',
             'begin: initial value;', '\tinitial time: 0.;', f'\tfinal time: {_f(final)};', f'\ttime step: {_f(dt)};',
             '\tmethod: ms, .6;', f'\ttolerance: {_f(tolerance)};', '\tmax iterations: 50;',
-            '\tderivatives coefficient: 1.e-6;', f'\tderivatives tolerance: {_f(max(1e-3 * scale, 1e-4))};',
+            '\tderivatives coefficient: auto;', f'\tderivatives tolerance: {_f(DERIVATIVES_TOLERANCE * scale)};',
             '\tderivatives max iterations: 20;', '\tnonlinear solver: newton raphson, modified, 4;',
             '\tlinear solver: naive, colamd, mt, 1, pivot factor, 1e-6;', '\tthreads: disable;', 'end: initial value;', '',
             'begin: control data;', *control, 'end: control data;', '',
@@ -408,6 +421,7 @@ def write(directory, rotor, head, mass_kg, layout='single', *, density=1.225, ca
     (directory / 'nova_polar.c81').write_text(c81(h['lift_slope_per_rad'], h['profile_drag']))
     v = m['values']
     info = {'case': case, 'layout': layout, 'hub_type': h['hub_type'], 'inflow': inflow, 'omega_rad_s': m['omega'], 'radius_m': m['R'],
+            'load_scale_n': load_scale(m),
             'blades': m['N'], 'density_kg_m3': m['density'], 'precone_deg': math.degrees(m['precone']),
             'collective_deg': math.degrees(m['collective']), 'cyclic_deg': list(cyclic), 'forward_speed_m_s': forward,
             'main': decks[MAIN], 'vacuum': decks[VACUUM],
