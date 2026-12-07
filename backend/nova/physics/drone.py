@@ -48,6 +48,8 @@ CONFIGURATIONS = {
     # name: (arm angles from the nose towards the right, deg; spins; coaxial)
     'single': ([0.0], [1], False),
     'coaxial': ([0.0], [1], True),
+    # two rotors fore and aft at ± the arm length, opposite spins (tandem helicopter)
+    'tandem': ([0.0, 180.0], [1, -1], False),
     'quad_x': ([45.0, 135.0, 225.0, 315.0], [1, -1, 1, -1], False),
     'quad_plus': ([0.0, 90.0, 180.0, 270.0], [1, -1, 1, -1], False),
     'hexa_x': ([30.0 + 60.0 * k for k in range(6)], [1, -1] * 3, False),
@@ -59,7 +61,7 @@ CONFIGURATIONS = {
     'y6': ([60.0, 180.0, 300.0], [1, 1, 1], True),
     'x8': ([45.0, 135.0, 225.0, 315.0], [1, -1, 1, -1], True),
 }
-LABELS = {'single': 'Single rotor', 'coaxial': 'Coaxial pair', 'quad_x': 'Quad X', 'quad_plus': 'Quad +', 'hexa_x': 'Hexa X',
+LABELS = {'single': 'Single rotor', 'coaxial': 'Coaxial pair', 'tandem': 'Tandem rotors', 'quad_x': 'Quad X', 'quad_plus': 'Quad +', 'hexa_x': 'Hexa X',
           'hexa_x_ppnnpn': 'Hexa X (PPNNPN)',
           'hexa_plus': 'Hexa +', 'octo_x': 'Octo X', 'octo_plus': 'Octo +', 'y6': 'Y6 (coaxial)', 'x8': 'X8 (coaxial)'}
 

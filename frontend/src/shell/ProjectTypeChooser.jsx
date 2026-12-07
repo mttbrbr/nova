@@ -25,7 +25,7 @@ export function writeProjectType(id, type) {
 // A Library row's type: the saved one (or the one the backend infers), else this browser's note.
 export const projectTypeOf = (row) => PROJECT_TYPES.find((t) => t.id === (row?.project_type || readProjectTypes()[row?.id]));
 
-export const DRONE_VEHICLES = [['quad_x', 'Multirotor'], ['x8', 'Coaxial (X8)'], ['y6', 'Coaxial (Y6)'], ['single', 'Thrust unit only']];
+export const DRONE_VEHICLES = [['quad_x', 'Multirotor'], ['x8', 'Coaxial (X8)'], ['y6', 'Coaxial (Y6)'], ['single', 'Helicopter'], ['coaxial', 'Coaxial helicopter'], ['tandem', 'Tandem helicopter']];
 
 export default function ProjectTypeChooser({ initial = 'propeller', onCancel, onConfirm }) {
   const [type, setType] = useState(initial);

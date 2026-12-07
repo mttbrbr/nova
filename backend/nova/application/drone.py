@@ -12,7 +12,7 @@ import numpy as np
 
 from nova.blocks import drone as drone_blocks
 from nova.blocks.catalog import BLOCKS
-from nova.physics import control, drone, drone_dynamics, gazebo, rotors, vtol
+from nova.physics import control, drone, drone_dynamics, gazebo, helicopter, rotors, vtol
 from nova.physics.sections import SYNTHETIC_SECTIONS
 
 SCENARIO = {'kind': 'steps', 'duration_s': 12.0, 'dt_s': 0.004, 'north_step_m': 5.0, 'north_step_time_s': 1.0, 'altitude_m': 10.0,
@@ -48,7 +48,7 @@ def default():
     return {'propeller': {'source': 'design', 'geometry': copy.deepcopy(propeller['geometry']), 'section': copy.deepcopy(propeller['section'])},
             'motor': copy.deepcopy(BLOCKS['drone_motor']['defaults']), 'battery': copy.deepcopy(BLOCKS['drone_battery']['defaults']),
             'vehicle': copy.deepcopy(BLOCKS['multirotor']['defaults']), 'control': copy.deepcopy(BLOCKS['flight_controller']['defaults']),
-            'scenario': dict(SCENARIO), 'acoustics': dict(ACOUSTICS), 'wing': WING_DEFAULTS(), 'speeds_m_s': copy.deepcopy(BLOCKS['drone_performance']['defaults']['speeds_m_s'])}
+            'scenario': dict(SCENARIO), 'acoustics': dict(ACOUSTICS), 'wing': WING_DEFAULTS(), 'rotor_head': copy.deepcopy(helicopter.HEAD), 'speeds_m_s': copy.deepcopy(BLOCKS['drone_performance']['defaults']['speeds_m_s'])}
 
 
 def _section(airfoil):
@@ -112,6 +112,31 @@ def performance(config, canonical=None, airfoil=None):
             'notes': notes + out['notes'] + (cruise['notes'] if cruise else []),
             'vehicle': {k: vehicle[k] for k in ('configuration', 'label', 'rotors', 'arm_length_m', 'mass_kg', 'mass_breakdown_kg',
                                                  'inertia_kg_m2', 'inertia_estimated')}}
+
+
+HELICOPTER_LAYOUTS = {'single': 'single', 'coaxial': 'coaxial', 'tandem': 'tandem'}
+
+
+def rotor_head(config, canonical=None, airfoil=None):
+    """The rotor head of a helicopter-type vehicle (single rotor with a tail rotor, coaxial pair, tandem): hub, hinges,
+    flapping, swashplate, anti-torque and flybar, from the blade of the Propeller section (``nova.physics.helicopter``)."""
+    vehicle_config = config.get('vehicle') or {}
+    layout = HELICOPTER_LAYOUTS.get(vehicle_config.get('configuration'))
+    if layout is None:
+        raise DroneServiceError('The rotor head is for single-rotor, coaxial and tandem vehicles: choose one in Configuration')
+    try:
+        spec, notes = propeller_spec(config, canonical, airfoil)
+        _, rotor, fluid = rotors.build(spec)
+        vehicle = _vehicle(config)
+        stations = [{'radius_m': float(r), 'chord_m': float(c), 'twist_deg': float(t)}
+                    for r, c, t in zip(rotor.radius_m, rotor.chord_m, rotor.twist_deg)]
+        out = helicopter.analyse({'radius_m': float(rotor.tip_radius_m), 'blades': int(rotor.blades), 'stations': stations},
+                                 config.get('rotor_head') or {}, vehicle['mass_kg'], layout, vehicle['inertia_kg_m2'], fluid.density_kg_m3)
+    except (helicopter.HelicopterError, drone.DroneError, ValueError, KeyError) as exc:
+        raise DroneServiceError(str(exc)) from exc
+    out['notes'] = notes + out['notes']
+    out['vehicle'] = {'mass_kg': vehicle['mass_kg'], 'configuration': vehicle['configuration'], 'label': vehicle['label']}
+    return out
 
 
 def acoustics(config, canonical=None, airfoil=None):

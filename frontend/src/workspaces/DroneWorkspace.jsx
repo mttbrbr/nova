@@ -9,13 +9,14 @@ import DroneViewport, { rotorColor } from '../ui/DroneViewport.jsx';
 import RunCard from '../shell/RunCard.jsx';
 import { NoiseCharts, SourceTable } from './acousticsKit.jsx';
 import { announceSectionRun } from '../shell/useSectionStatus.js';
+import { HELICOPTER_LAYOUTS, RotorHeadCentre, RotorHeadSide, rotorHeadSections } from './RotorHead.jsx';
 
 // Drone project sections (Vehicle, Propulsion, Control): the drone record of the open version, its performance
 // and its closed-loop flight. The propeller is the one of the Propeller (Design) section, or a parametric one.
 
 const CONFIGURATIONS = [['quad_x', 'Quad X'], ['quad_plus', 'Quad +'], ['hexa_x', 'Hexa X'], ['hexa_x_ppnnpn', 'Hexa X (PPNNPN)'], ['hexa_plus', 'Hexa +'], ['octo_x', 'Octo X'],
-  ['octo_plus', 'Octo +'], ['y6', 'Y6 (coaxial)'], ['x8', 'X8 (coaxial)'], ['coaxial', 'Coaxial pair'], ['single', 'Single rotor']];
-const LAYOUT = { single: [[0], [1], false], coaxial: [[0], [1], true], quad_x: [[45, 135, 225, 315], [1, -1, 1, -1], false],
+  ['octo_plus', 'Octo +'], ['y6', 'Y6 (coaxial)'], ['x8', 'X8 (coaxial)'], ['single', 'Helicopter, single rotor'], ['coaxial', 'Helicopter, coaxial'], ['tandem', 'Helicopter, tandem']];
+const LAYOUT = { single: [[0], [1], false], coaxial: [[0], [1], true], tandem: [[0, 180], [1, -1], false], quad_x: [[45, 135, 225, 315], [1, -1, 1, -1], false],
   quad_plus: [[0, 90, 180, 270], [1, -1, 1, -1], false], hexa_x: [[30, 90, 150, 210, 270, 330], [1, -1, 1, -1, 1, -1], false],
   hexa_x_ppnnpn: [[30, 90, 150, 210, 270, 330], [1, 1, -1, -1, 1, -1], false],
   hexa_plus: [[0, 60, 120, 180, 240, 300], [1, -1, 1, -1, 1, -1], false], octo_x: [[22.5, 67.5, 112.5, 157.5, 202.5, 247.5, 292.5, 337.5], [1, -1, 1, -1, 1, -1, 1, -1], false],
@@ -188,6 +189,7 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
   const [flight, setFlight] = useState(null);
   const [compare, setCompare] = useState(false);
   const [acoustics, setAcoustics] = useState(null);
+  const [rotorHead, setRotorHead] = useState(null);
   const [sheetOpen, setSheetOpen] = useState(null);
   const [optimisation, setOptimisation] = useState(null);  // the latest optimisation opened from this section
   const [lens, setLens] = useState('performance');
@@ -201,7 +203,7 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
       setRecord(stored);
       // the saved runs of this version: leaving the page loses nothing
       const keep = (saved) => (current) => current || saved?.result || null;  // a run finished meanwhile wins
-      setPerformance(keep(runs.performance)); setFlight(keep(runs.flight)); setAcoustics(keep(runs.acoustics));
+      setPerformance(keep(runs.performance)); setFlight(keep(runs.flight)); setAcoustics(keep(runs.acoustics)); setRotorHead(keep(runs.rotor_head));
       setOptimisation(runs.optimisation || null);
       setRanWith((w) => ({ ...Object.fromEntries(Object.entries(runs).map(([k, r]) => [k, configKey(r.config)])), ...w }));
       // a new drone project starts from the vehicle type chosen when it was created
@@ -209,15 +211,16 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
         ? { ...stored.config, vehicle: { ...stored.config.vehicle, configuration: initialVehicle } } : stored.config);
     } catch (e) { setError(e.message); }
   }, [simulation?.id, initialVehicle]);
-  useEffect(() => { setPerformance(null); setFlight(null); setAcoustics(null); load(); }, [load]);
+  useEffect(() => { setPerformance(null); setFlight(null); setAcoustics(null); setRotorHead(null); load(); }, [load]);
 
   const dirty = useMemo(() => record && config && configKey(record.config) !== configKey(config), [record, config]);
   // every drone run takes a few seconds: a missing result is computed when the page opens, later changes wait for the button
-  const current = view === 'control' ? 'flight' : view === 'acoustics' ? 'acoustics' : 'performance';
+  const headView = view === 'vehicle' && lens === 'rotor_head' && Boolean(HELICOPTER_LAYOUTS[config?.vehicle?.configuration]);
+  const current = view === 'control' ? 'flight' : view === 'acoustics' ? 'acoustics' : headView ? 'rotor_head' : 'performance';
   const canRun = view !== 'structure' || Boolean(config?.vehicle?.arm_tube);
   const actRef = useRef(null);
   useAutoRun({ scope: `${simulation?.id}:${view}`, open: canRun, ready: Boolean(config), busy,
-    hasResult: Boolean(view === 'structure' ? performance?.summary?.frame_modes : { flight, acoustics, performance }[current]), inputs: config,
+    hasResult: Boolean(view === 'structure' ? performance?.summary?.frame_modes : { flight, acoustics, performance, rotor_head: rotorHead }[current]), inputs: config,
     run: (options) => actRef.current?.(current, options) });
   // the other versions' propeller geometry is not at hand here: their missing results are computed by opening them
   const versionsCompare = useSectionCompare({ context, section: 'drone', action: current, computable: false });
@@ -239,6 +242,7 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
     try {
       if (!auto && (dirty || record.revision == null)) await save();
       if (kind === 'acoustics') setAcoustics(await request(`/v2/simulations/${simulation.id}/drone/acoustics`, body));
+      else if (kind === 'rotor_head') setRotorHead(await request(`/v2/simulations/${simulation.id}/drone/rotor_head`, body));
       else if (kind === 'flight') setFlight(await request(`/v2/simulations/${simulation.id}/drone/flight`, { ...body, compare }));
       else setPerformance(await request(`/v2/simulations/${simulation.id}/drone/performance`, body));
       setRanWith((w) => ({ ...w, [kind]: configKey(config) }));
@@ -311,6 +315,7 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
         <NumberInput label="Pitch / diameter" unit="" value={p.geometry.pitch_ratio} onChange={(x) => set('propeller', 'geometry', { ...p.geometry, pitch_ratio: x })} />
       </>}
       </> },
+    ...(HELICOPTER_LAYOUTS[v.configuration] ? rotorHeadSections({ head: config.rotor_head || {}, setHead: (head) => setConfig((cfg) => ({ ...cfg, rotor_head: head })), layout: HELICOPTER_LAYOUTS[v.configuration] }) : []),
     { id: 'masses', label: 'Masses', summary: summary ? `${formatValue(summary.mass_kg, 3)} kg all-up · payload ${formatValue(v.payload_kg * 1000, 3)} g` : `frame ${formatValue(v.frame_mass_kg * 1000, 3)} g · payload ${formatValue(v.payload_kg * 1000, 3)} g`,
       content: <>
       <NumberInput label="Frame" unit="g" scale={1e-3} value={v.frame_mass_kg} onChange={(x) => set('vehicle', 'frame_mass_kg', x)} />
@@ -540,8 +545,9 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
     {note && <span className="text-xs text-nv-muted">{note}</span>}
   </div>;
   const worst = performance ? performance.flight.reduce((a, r) => (r.interference_power_w > (a?.interference_power_w ?? -Infinity) ? r : a), null) : null;
-  const lensView = lens === 'cruise' && !vtolOut ? 'performance' : lens;
-  const sheetViews = [['performance', 'Performance'], ['aerodynamics', 'Aerodynamics'], ...(vtolOut ? [['cruise', 'Cruise (wing)']] : [])];
+  const lensView = (lens === 'cruise' && !vtolOut) || (lens === 'rotor_head' && !HELICOPTER_LAYOUTS[v.configuration]) ? 'performance' : lens;
+  const heli = HELICOPTER_LAYOUTS[v.configuration];
+  const sheetViews = [['performance', 'Performance'], ['aerodynamics', 'Aerodynamics'], ...(heli ? [['rotor_head', 'Rotor head']] : []), ...(vtolOut ? [['cruise', 'Cruise (wing)']] : [])];
   const vehicleCentre = !performance ? <ReadyCard title="Ready to compute the performance" detail="Hover, endurance, forward flight and the aerodynamics of the vehicle."
       estimate="A few seconds" runLabel="Compute performance" onRun={() => act('performance')} busy={busy} />
     : lensView === 'aerodynamics' ? <>
@@ -580,7 +586,7 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
       [vtolOut ? 'Mission' : 'Range', formatValue(vtolOut ? vtolOut.summary.mission_range_km : summary.best_range_km, 3), 'km']] : null}
     empty="Not run yet." />;
   const viewport = <div className="aspect-square w-full shrink-0 overflow-hidden rounded-lg border border-nv-line">
-    <DroneViewport rotors={performance?.vehicle?.rotors || layoutRotors(v.configuration, v.arm_length_m)} armLength={v.arm_length_m}
+    <DroneViewport rotors={(performance?.vehicle?.configuration === v.configuration && performance.vehicle.rotors) || layoutRotors(v.configuration, v.arm_length_m)} armLength={v.arm_length_m}
       propellerDiameter={(designGeometry && !parametric ? designGeometry.diameter_m : p.geometry.diameter_m) || 0.25}
       wing={w.enabled ? w : null} />
   </div>;
@@ -620,17 +626,17 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
     return <SheetLayout
       header={<SectionHeader title={structure ? 'Structure · frame' : 'System · vehicle'} context={context} kind="drone" busy={busy} dirty={dirty}
         onSave={() => save().catch((e) => setError(e.message))} onOptimise={onOpenWorkflow ? optimise : null}
-        runLabel={structure ? 'Compute frame' : 'Compute performance'} onRun={() => act('performance')} auto={canRun ? 'open' : null}
-        hasResult={Boolean(structure ? summary?.frame_modes : performance)} compare={structure ? null : versionsCompare} />}
+        runLabel={structure ? 'Compute frame' : lensView === 'rotor_head' ? 'Compute rotor head' : 'Compute performance'} onRun={() => act(!structure && lensView === 'rotor_head' ? 'rotor_head' : 'performance')} auto={canRun ? 'open' : null}
+        hasResult={Boolean(structure ? summary?.frame_modes : lensView === 'rotor_head' ? rotorHead : performance)} compare={structure ? null : versionsCompare} />}
       title={structure ? 'Frame' : 'Vehicle'} sections={sections} open={open} onOpen={(id) => { setSheetOpen(id); if (id === 'wing' && vtolOut) setLens('cruise'); }}
       views={structure ? null : sheetViews} view={lensView} onView={setLens}
-      centre={<>{error && <Notice tone="err">{error}</Notice>}{structure ? structureCentre : vehicleCentre}</>}
+      centre={<>{error && <Notice tone="err">{error}</Notice>}{structure ? structureCentre : lensView === 'rotor_head' ? <RotorHeadCentre result={rotorHead} busy={busy} onRun={() => act('rotor_head')} /> : vehicleCentre}</>}
       side={<>
         {runCard}
         {optimisationCard}
         {viewport}
         <p className="m-0 text-xs text-nv-muted">Drag to turn. Nose marked orange; each disk has the colour of its rotor in the charts and tables.</p>
-        {structure ? (summary?.frame_modes ? card('Arm at full thrust', [['root stress', `${formatValue(summary.arm_root_stress_mpa, 3)} MPa`], ['tip deflection', `${formatValue(summary.arm_tip_deflection_mm, 3)} mm`],
+        {!structure && lensView === 'rotor_head' ? <RotorHeadSide result={rotorHead} /> : structure ? (summary?.frame_modes ? card('Arm at full thrust', [['root stress', `${formatValue(summary.arm_root_stress_mpa, 3)} MPa`], ['tip deflection', `${formatValue(summary.arm_tip_deflection_mm, 3)} mm`],
           ['blade passing', `${formatValue(summary.blade_passing_frequency_hz, 3)}–${formatValue(summary.blade_passing_max_hz, 3)} Hz`]],
           'Free vehicle: Euler–Bernoulli space frame with a rigid body; highlighted modes lie in a rotor band.', summary.frame_modes_in_band > 0) : null) : vehicleLinked}
         {!structure && <div className="flex flex-col gap-1.5">
@@ -638,7 +644,7 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
           {gazebo && <span className="text-xs text-nv-muted">{gazebo.filename}: T = {formatValue(gazebo.constants.motor_constant, 3)} ω²,
             Q = {formatValue(gazebo.constants.moment_constant, 3)} T; motors on {gazebo.constants.command_topic} (rad/s).</span>}
         </div>}
-        <Notes notes={performance?.notes || []} />
+        <Notes notes={(!structure && lensView === 'rotor_head' ? rotorHead?.notes : performance?.notes) || []} />
       </>} />;
   }
 
