@@ -10,6 +10,7 @@ import RunCard from '../shell/RunCard.jsx';
 import { NoiseCharts, SourceTable } from './acousticsKit.jsx';
 import { announceSectionRun } from '../shell/useSectionStatus.js';
 import { ForwardCard, HELICOPTER_LAYOUTS, RotorHeadCentre, RotorHeadSide, rotorHeadSections } from './RotorHead.jsx';
+import { HelicopterCentre, HelicopterLoopPanel, helicopterSections, useHelicopterTuning } from './HelicopterControl.jsx';
 
 // Drone project sections (Vehicle, Propulsion, Control): the drone record of the open version, its performance
 // and its closed-loop flight. The propeller is the one of the Propeller (Design) section, or a parametric one.
@@ -187,6 +188,8 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
   const [performance, setPerformance] = useState(null);
   const [gazebo, setGazebo] = useState(null);
   const [flight, setFlight] = useState(null);
+  const [flightPrevious, setFlightPrevious] = useState(null);  // helicopter: the response before the last edit (dashed)
+  const [flightShown, setFlightShown] = useState(null);
   const [compare, setCompare] = useState(false);
   const [acoustics, setAcoustics] = useState(null);
   const [rotorHead, setRotorHead] = useState(null);
@@ -224,6 +227,9 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
     run: (options) => actRef.current?.(current, options) });
   // the other versions' propeller geometry is not at hand here: their missing results are computed by opening them
   const versionsCompare = useSectionCompare({ context, section: 'drone', action: current, computable: false });
+  const heliControl = view === 'control' && Boolean(HELICOPTER_LAYOUTS[config?.vehicle?.configuration]);
+  const heliTuning = useHelicopterTuning({ simulationId: simulation?.id, config, canonical, airfoil, active: heliControl, hasResult: Boolean(flight?.helicopter),
+    shownKey: flightShown ?? ranWith.flight, onPreview: (out, key) => { setFlightPrevious(flight); setFlight(out); setFlightShown(key); setRanWith((w) => ({ ...w, flight: key })); } });
   if (!simulation) return <NeedsVersion what="The vehicle, power and control data" rotor="propeller" onNavigate={onNavigate} />;
   if (!config) return <div className="grid flex-1 place-items-center p-8 text-[13px] text-nv-muted">{error || 'Loading the drone…'}</div>;
 
@@ -243,7 +249,7 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
       if (!auto && (dirty || record.revision == null)) await save();
       if (kind === 'acoustics') setAcoustics(await request(`/v2/simulations/${simulation.id}/drone/acoustics`, body));
       else if (kind === 'rotor_head') setRotorHead(await request(`/v2/simulations/${simulation.id}/drone/rotor_head`, body));
-      else if (kind === 'flight') setFlight(await request(`/v2/simulations/${simulation.id}/drone/flight`, { ...body, compare }));
+      else if (kind === 'flight') { const out = await request(`/v2/simulations/${simulation.id}/drone/flight`, { ...body, compare }); setFlightPrevious(flight); setFlight(out); setFlightShown(null); }
       else setPerformance(await request(`/v2/simulations/${simulation.id}/drone/performance`, body));
       setRanWith((w) => ({ ...w, [kind]: configKey(config) }));
       announceSectionRun();
@@ -503,8 +509,10 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
         compare={versionsCompare} read={(o) => ({ directivity: o.directivity, spectrum: o.spectrum, byDistance: o.by_distance })} />
     </> : <ReadyCard title="Ready to compute the noise" detail="The noise of the vehicle in hover or in forward flight: directivity, spectrum, tones and broadband."
       estimate="A few seconds" runLabel="Compute noise" onRun={() => act('acoustics')} busy={busy} />)
+    : heliControl ? <HelicopterCentre flight={flight} previous={flightPrevious} compare={versionsCompare} context={context} live={heliTuning.live}
+      onLive={heliTuning.setLive} previewing={heliTuning.previewing} busy={busy} onRun={() => act('flight')} />
     : view === 'control'
-    ? (flight ? <>
+    ? (flight && !flight.helicopter ? <>
       <dl className="m-0 grid grid-cols-2 gap-4 rounded-lg border border-nv-line p-4 lg:grid-cols-4">
         <Metric label={flight.architecture === 'lqr' ? 'Roll input phase margin' : 'Roll rate phase margin'} value={formatValue(margins.roll_rate_phase_margin_deg, 3)} unit="°" sub={`at ${formatValue(margins.roll_rate_crossover_hz, 3)} Hz`} />
         <Metric label={flight.architecture === 'lqr' ? 'Yaw input phase margin' : 'Yaw rate phase margin'} value={formatValue(margins.yaw_rate_phase_margin_deg, 3)} unit="°" sub={`GM ${formatValue(margins.yaw_rate_gain_margin_db, 3)} dB`} />
@@ -650,7 +658,10 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
 
   const notes = (view === 'control' ? flight?.notes : view === 'acoustics' ? acoustics?.notes : performance?.notes) || [];
   const titles = { vehicle: 'System · vehicle', propulsion: 'Power · motor and battery', control: 'Dynamics · flight control', acoustics: 'Acoustics · vehicle noise' };
-  const sections = view === 'propulsion' ? powerSections : view === 'acoustics' ? acousticsSections : controlSections;
+  const sections = view === 'propulsion' ? powerSections : view === 'acoustics' ? acousticsSections : heliControl
+    ? [...helicopterSections({ hc: config.helicopter_control || {}, setHc: (next) => setConfig((cfg) => ({ ...cfg, helicopter_control: next })), head: config.rotor_head || {},
+      setHead: (head) => setConfig((cfg) => ({ ...cfg, rotor_head: head })), layout: HELICOPTER_LAYOUTS[v.configuration], design: heliTuning.design, compare, setCompare }),
+    ...controlSections.filter((x) => x.id === 'scenario')] : controlSections;
   const openId = sections.some((x) => x.id === sheetOpen) ? sheetOpen : sections[0].id;
   const pageRun = view === 'control'
     ? <RunCard title="Latest flight" when="" stale={outdated('flight', flight)} onRun={() => act('flight')} empty="Not run yet."
@@ -673,6 +684,7 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
       {pageRun}
       {optimisationCard}
       {viewport}
+      {heliControl && <HelicopterLoopPanel design={heliTuning.design} error={heliTuning.designError} />}
       {view === 'acoustics' && acoustics && <SourceTable sources={acoustics.spectrum.sources} />}
       {view === 'propulsion' && summary && card('At hover', [['current', `${formatValue(summary.hover_current_a, 3)} A`], ['electrical power', `${formatValue(summary.hover_power_w, 3)} W`],
         ['full-throttle current', `${formatValue(summary.full_throttle_current_a, 3)} A`], ['battery energy', `${formatValue(summary.battery_energy_wh, 3)} Wh`]])}

@@ -13,6 +13,7 @@ import numpy as np
 from nova.blocks import drone as drone_blocks
 from nova.blocks.catalog import BLOCKS
 from nova.physics import control, drone, drone_dynamics, gazebo, helicopter, rotors, vtol
+from nova.physics.helicopter_dynamics import CONTROL as HELICOPTER_CONTROL
 from nova.physics.sections import SYNTHETIC_SECTIONS
 
 SCENARIO = {'kind': 'steps', 'duration_s': 12.0, 'dt_s': 0.004, 'north_step_m': 5.0, 'north_step_time_s': 1.0, 'altitude_m': 10.0,
@@ -48,7 +49,8 @@ def default():
     return {'propeller': {'source': 'design', 'geometry': copy.deepcopy(propeller['geometry']), 'section': copy.deepcopy(propeller['section'])},
             'motor': copy.deepcopy(BLOCKS['drone_motor']['defaults']), 'battery': copy.deepcopy(BLOCKS['drone_battery']['defaults']),
             'vehicle': copy.deepcopy(BLOCKS['multirotor']['defaults']), 'control': copy.deepcopy(BLOCKS['flight_controller']['defaults']),
-            'scenario': dict(SCENARIO), 'acoustics': dict(ACOUSTICS), 'wing': WING_DEFAULTS(), 'rotor_head': copy.deepcopy(helicopter.HEAD), 'speeds_m_s': copy.deepcopy(BLOCKS['drone_performance']['defaults']['speeds_m_s'])}
+            'scenario': dict(SCENARIO), 'acoustics': dict(ACOUSTICS), 'wing': WING_DEFAULTS(), 'rotor_head': copy.deepcopy(helicopter.HEAD),
+            'helicopter_control': copy.deepcopy(HELICOPTER_CONTROL), 'speeds_m_s': copy.deepcopy(BLOCKS['drone_performance']['defaults']['speeds_m_s'])}
 
 
 def _section(airfoil):
@@ -327,7 +329,11 @@ def _peak(values, mask):
 
 def flight(config, canonical=None, airfoil=None, cancelled=None, compare=False):
     """Closed-loop flight of the scenario: time series, statistics and the loop margins. With `compare`, the same
-    scenario is flown with the other architecture (cascade ↔ LQR) and returned beside it."""
+    scenario is flown with the other architecture (cascade ↔ LQR) and returned beside it. Helicopter
+    layouts fly the helicopter plant and controllers (``nova.application.helicopter_flight``)."""
+    if HELICOPTER_LAYOUTS.get((config.get('vehicle') or {}).get('configuration')):
+        from nova.application import helicopter_flight
+        return helicopter_flight.flight(config, canonical, airfoil, cancelled, compare)
     out = _flight(config, canonical, airfoil, cancelled)
     if compare:
         control_config = config.get('control') or {}
@@ -338,6 +344,19 @@ def flight(config, canonical=None, airfoil=None, cancelled=None, compare=False):
                              'margins': twin['margins']}
     out['architecture'] = (config.get('control') or {}).get('architecture', 'cascade')
     return out
+
+
+def flight_preview(config, canonical=None, airfoil=None, cancelled=None):
+    """The flight while tuning, not stored."""
+    return flight(config, canonical, airfoil, cancelled)
+
+
+def flight_design(config, canonical=None, airfoil=None):
+    """The helicopter flight controller alone (gains, LQR matrices, loop margins, poles), without flying."""
+    if not HELICOPTER_LAYOUTS.get((config.get('vehicle') or {}).get('configuration')):
+        raise DroneServiceError('The live controller design is for single-rotor, coaxial and tandem vehicles')
+    from nova.application import helicopter_flight
+    return helicopter_flight.design(config, canonical, airfoil)
 
 
 def _flight(config, canonical=None, airfoil=None, cancelled=None):

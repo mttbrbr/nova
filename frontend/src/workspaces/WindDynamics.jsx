@@ -102,7 +102,7 @@ export function useDynamicsTuning({ simulationId, config, active, hasResult, sho
 
 // ------------------------------------------------------------------ sheet
 
-function GainInput({ label, unit, value, reference, onChange, max }) {
+export function GainInput({ label, unit, value, reference, onChange, max }) {
   const shown = value == null ? '' : String(Number(Number(value).toPrecision(5)));
   const [text, setText] = useState(shown);
   useEffect(() => { setText(shown); }, [shown]);
@@ -120,7 +120,7 @@ function GainInput({ label, unit, value, reference, onChange, max }) {
   </div>;
 }
 
-function Cell({ label, value, manual, onCommit }) {
+export function Cell({ label, value, manual, onCommit }) {
   const shown = value == null ? '' : String(Number(Number(value).toPrecision(5)));
   const [text, setText] = useState(shown);
   useEffect(() => { setText(shown); }, [shown]);
@@ -134,7 +134,7 @@ const SHORT = ['Ω', 'β', '∫Ω'];
 
 // A matrix of the design: the values in use, each cell editable; the first edit copies the weights' matrix and changes
 // that entry (the mirror entry too: Q stays symmetric); "Use the weights" goes back.
-function MatrixEditor({ name, value, manual, symmetric, labels, onChange }) {
+export function MatrixEditor({ name, value, manual, symmetric, labels, onChange }) {
   if (!value) return null;
   const n = value.length;
   const commit = (i, j, x) => {

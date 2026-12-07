@@ -12,6 +12,7 @@ router = section_router('drone', 'drone', service, service.DroneServiceError, la
                         {'performance': _on_blade(service.performance), 'acoustics': _on_blade(service.acoustics),
                          'flight': _on_blade(service.flight, compare=True), 'workflow': _on_blade(service.workflow),
                          'gazebo': _on_blade(service.gazebo_world), 'rotor_head': _on_blade(service.rotor_head),
-                         'rotor_head_mbdyn': _on_blade(service.rotor_head_mbdyn)},
-                        '',
+                         'rotor_head_mbdyn': _on_blade(service.rotor_head_mbdyn),
+                         'flight_preview': _on_blade(service.flight_preview), 'flight_design': _on_blade(service.flight_design)},
+                        '', transient=('workflow', 'gazebo', 'flight_preview', 'flight_design'),
                         apply=lambda stored, config, settings, spec: service.apply_optimum(config, settings, spec))
