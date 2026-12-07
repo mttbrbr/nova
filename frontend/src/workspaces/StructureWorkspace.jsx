@@ -10,6 +10,7 @@ import { Button, Disclosure, Notice, SelectField, StatusDot } from '../ui/contro
 import ModesView, { entries } from './ModesView.jsx';
 import { CompositeSheet, LayupSide, LayupView, useLayupPreview } from './LayupEditor.jsx';
 import { announceSectionRun } from '../shell/useSectionStatus.js';
+import { CompareControl, CompareTable, useSectionCompare, withCompare } from './compareKit.jsx';
 
 // Structure workspace: the structural data of the open version (blade; hub, nacelle and tower for wind
 // turbines) and its structural runs on a chosen aerodynamic run. The aerodynamic geometry is read only.
@@ -128,14 +129,15 @@ function axis(values) {
   return { domain: [lo, hi], ticks: ticks.length > 1 ? ticks : [lo, hi] };
 }
 
-function Sections({ rows }) {
+function Sections({ rows, compare }) {
   if (!rows?.length) return <p className="m-0 text-xs text-nv-muted">Station table input: no section properties to plot.</p>;
   const x = rows.map((r) => r.fraction);
   const { domain, ticks } = axis(x);
   const series = (key, color, scale = 1, label, dashed) => ({ id: key, color, label, dashed, points: rows.map((r) => ({ x: r.fraction, y: r[key] * scale })) });
   return <div className="grid grid-cols-1 gap-5 2xl:grid-cols-2">
     <LineChart title="Bending stiffness" unit="kN·m²" xLabel="r/L" xDomain={domain} xTicks={ticks} legend
-      series={[series('EI_flap_nm2', '#FF8533', 1e-3, 'flap'), series('EI_edge_nm2', '#4CC9F0', 1e-3, 'edge', true)]} />
+      series={withCompare(compare, [series('EI_flap_nm2', '#FF8533', 1e-3, compare?.active ? `flap v${compare.currentVersion}` : 'flap'), series('EI_edge_nm2', '#4CC9F0', 1e-3, 'edge', true)],
+        'EI_flap_nm2', (o) => (o.sections || []).map((r) => ({ x: r.fraction, y: r.EI_flap_nm2 * 1e-3 })))} />
     <LineChart title="Mass per length" unit="kg/m" xLabel="r/L" xDomain={domain} xTicks={ticks} series={[series('mass_kg_m', '#FF8533')]} />
     <LineChart title="Torsional stiffness GJ" unit="kN·m²" xLabel="r/L" xDomain={domain} xTicks={ticks} series={[series('GJ_nm2', '#B49CFB', 1e-3)]} />
     <LineChart title="Elastic axis behind ¼ chord" unit="mm" xLabel="r/L" xDomain={domain} xTicks={ticks}
@@ -143,15 +145,16 @@ function Sections({ rows }) {
   </div>;
 }
 
-function Deflection({ result }) {
+function Deflection({ result, compare }) {
   const d = result.deflection;
   const { domain, ticks } = axis(d.x);
   const curve = result.curve?.rows?.filter((r) => r.state === 'succeeded') || [];
   const lam = curve.length ? axis(curve.map((r) => r.tip_speed_ratio)) : null;
   return <div className="grid grid-cols-1 gap-5 2xl:grid-cols-2">
     <LineChart title={`Deflection under the ${d.source} loads`} unit="mm" xLabel="r/L" xDomain={domain} xTicks={ticks} legend
-      series={[{ id: 'flap', color: '#FF8533', label: 'flap', points: d.x.map((x, i) => ({ x, y: d.flap_m[i] * 1000 })) },
-        { id: 'edge', color: '#4CC9F0', label: 'edge', dashed: true, points: d.x.map((x, i) => ({ x, y: d.edge_m[i] * 1000 })) }]} />
+      series={withCompare(compare, [{ id: 'flap', color: '#FF8533', label: compare?.active ? `flap v${compare.currentVersion}` : 'flap', points: d.x.map((x, i) => ({ x, y: d.flap_m[i] * 1000 })) },
+        { id: 'edge', color: '#4CC9F0', label: 'edge', dashed: true, points: d.x.map((x, i) => ({ x, y: d.edge_m[i] * 1000 })) }],
+        'flap', (o) => o.deflection ? o.deflection.x.map((x, i) => ({ x, y: o.deflection.flap_m[i] * 1000 })) : [])} />
     {lam && <LineChart title="Cp–λ, deformed blade" xLabel="λ" xDomain={lam.domain} xTicks={lam.ticks} legend
       series={[{ id: 'flex', color: '#FF8533', label: 'aeroelastic', points: curve.map((r) => ({ x: r.tip_speed_ratio, y: r.CP })) },
         { id: 'rigid', color: '#4CC9F0', label: 'rigid', dashed: true, points: curve.map((r) => ({ x: r.tip_speed_ratio, y: r.CP_rigid })) }]} />}
@@ -208,6 +211,8 @@ export default function StructureWorkspace({ context, onNavigate }) {
   useEffect(() => { load(); }, [load]);
   useEffect(() => { if (!aeroRuns.some((r) => r.id === aeroId)) setAeroId(aeroRuns[0]?.id || ''); }, [aeroRuns, aeroId]);
 
+  // other versions' structural runs need their own aerodynamic run: they are computed by opening the version
+  const compare = useSectionCompare({ context, section: 'structure', action: 'runs', computable: false, select: (stored) => Array.isArray(stored) ? stored[0]?.result : null });
   if (!simulation) return <NeedsVersion what="The structure" onNavigate={onNavigate} />;
   if (!supported) return <div className="mx-auto mt-16 max-w-xl p-6"><Notice tone="info">The Structure workspace covers rotors of the rotor engine (HAWT and marine propellers, and propellers set up there).
     The air-propeller design pipeline does not provide a rotor specification to it yet.</Notice></div>;
@@ -247,6 +252,7 @@ export default function StructureWorkspace({ context, onNavigate }) {
       <span className="text-[12.5px] text-nv-muted">{context.simulationName} · v {context.version} · {wind ? 'HAWT' : spec.kind === 'marine' ? 'marine propeller' : 'propeller'}</span>
       <span className="rounded-md border border-nv-edge px-2 py-0.5 text-[11.5px] text-nv-muted">aerodynamic geometry from Design · read only</span>
       <span className="ml-auto flex items-center gap-2">
+        <CompareControl compare={compare} />
         {dirty && <Button onClick={() => save().catch((e) => setError(e.message))}><Save size={14} aria-hidden="true" />Save</Button>}
         {/* without a result the centre's ready card carries the run (the layup tab of a composite blade has no card) */}
         {(result || (tab === 'layup' && composite)) && <Button variant="primary" disabled={busy || !aeroId} onClick={execute}><Play size={14} aria-hidden="true" />{busy ? 'Running…' : 'Run structure'}</Button>}
@@ -304,6 +310,10 @@ export default function StructureWorkspace({ context, onNavigate }) {
           {tabs.map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}
             className={`h-8 rounded-md border px-3 text-[12.5px] ${tab === id ? 'border-nv-accent bg-nv-accent/15 text-nv-ink' : 'border-nv-edge bg-nv-chrome text-nv-reference hover:bg-nv-hover'}`}>{label}</button>)}
         </div>
+        {tab !== 'layup' && <CompareTable compare={compare} result={result} version={context.version}
+          rows={[['Blade mass', (r) => r.metrics.blade_mass_kg, 'kg', 3], ['1st flap', (r) => r.metrics.first_flap_hz, 'Hz', 3],
+            [wind ? '1st tower' : '1st edge', (r) => wind ? r.metrics.first_tower_hz : r.metrics.first_edge_hz, 'Hz', 3], ['Tip deflection', (r) => r.metrics.tip_deflection_m, 'mm', 3, 1000],
+            ['Smallest margin', (r) => r.metrics.min_margin_pct, '%', 3], ['Largest stress', (r) => r.metrics.max_stress_pa, 'MPa', 3, 1e-6]]} />}
         {tab === 'layup' && composite ? <LayupView layup={layup} preview={preview.preview} loading={preview.loading} error={preview.error} station={station} onStation={setStation}
           selected={layer} onSelect={setLayer} onPoint={(p) => p && setPoint(p)} onChange={setLayup} />
           : !result ? <ReadyCard title="Ready to run the structure" detail="The Campbell diagram, the blade modes, the sections, the tip deflection and the margins from the rotor excitations."
@@ -312,8 +322,8 @@ export default function StructureWorkspace({ context, onNavigate }) {
                 ['Tower', complete(config.tower) ? 'given' : 'to fill in', complete(config.tower) ? 'ok' : 'warn']] : [])]}
             estimate="About 20 s" runLabel="Run structure" onRun={execute} busy={busy} disabled={!aeroId} />
           : tab === 'campbell' ? <CampbellChart campbell={campbell} operating={result.campbell.operating_rpm} selected={current?.id} onSelect={setSelected} height={520} />
-            : tab === 'sections' ? <Sections rows={result.sections} />
-              : tab === 'deflection' ? <Deflection result={result} />
+            : tab === 'sections' ? <Sections rows={result.sections} compare={compare} />
+              : tab === 'deflection' ? <Deflection result={result} compare={compare} />
                 : <ModeTable modal={result.rotating_modes} />}
         {result?.notes?.length > 0 && <details className="text-xs text-nv-muted"><summary className="cursor-pointer text-nv-reference">Model notes</summary>
           <div className="mt-2 flex flex-col gap-1.5">{result.notes.map((n) => <p key={n} className="m-0">{n}</p>)}</div></details>}

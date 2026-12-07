@@ -184,7 +184,7 @@ export default function PropellerWorkspace({ context, view = 'system', canonical
       </dl>
       <CompareTable compare={compare} result={out} version={context.version} runLabel="Compute noise of"
         rows={[['Loudest direction', (r) => r.values.overall_dba, 'dBA', 3], ['Tones', (r) => r.values.tonal_dba, 'dBA', 3], ['Broadband', (r) => r.values.broadband_dba, 'dBA', 3]]} />
-      <NoiseCharts directivity={out.directivity} spectrum={out.spectrum} angle={v.loudest_angle_deg} />
+      <NoiseCharts directivity={out.directivity} spectrum={out.spectrum} angle={v.loudest_angle_deg} compare={compare} read={(o) => ({ directivity: o.directivity, spectrum: o.spectrum })} />
     </> : <ReadyCard title="Ready to compute the noise" detail="Tones and broadband noise of the propeller at the chosen operating point, with directivity and spectrum."
       estimate="A few seconds" runLabel="Compute noise" onRun={act} busy={busy} />;
   }

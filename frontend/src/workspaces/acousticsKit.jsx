@@ -1,5 +1,6 @@
 import { formatValue } from '../lib/blade.js';
 import LineChart from '../ui/LineChart.jsx';
+import { withCompare } from './compareKit.jsx';
 
 // Shared charts of the Acoustics section: directivity (total, tones, broadband), the spectrum in the loudest direction
 // (one-third-octave broadband bands and the tones on a log-frequency axis), and the level against distance.
@@ -11,23 +12,31 @@ const DECADES = { 1: '10', 2: '100', 3: '1k', 4: '10k' };
 // levels below 0 dB(A) (a tone on the axis, where it vanishes) are left off the charts so the scale stays readable
 const audible = (rows, key) => rows.filter((r) => r[key] > 0).map((r) => ({ x: r.angle_deg, y: r[key] }));
 
-export function NoiseCharts({ directivity, spectrum, angle, angleLabel = 'angle °', byDistance }) {
+// compare (optional): other versions from useSectionCompare; read(result) gives { directivity, spectrum, byDistance } of a
+// compared version in the shapes of the props, overlaid dashed on the total level, the bands and the distance curve.
+export function NoiseCharts({ directivity, spectrum, angle, angleLabel = 'angle °', byDistance, compare = null, read = null }) {
   const top = Math.max(...directivity.map((r) => r.angle_deg), 180);
   const end = top > 180 ? 360 : 180;
+  const on = Boolean(compare?.active && read);
+  const pick = (fn) => (o) => { const x = read(o); return x ? fn(x) : []; };
+  const bands = (sp) => (sp?.bands || []).filter((b) => b.spl_db > -20).map((b) => ({ x: Math.log10(b.frequency_hz), y: b.spl_db }));
+  const distance = (rows) => (rows || []).map((r) => ({ x: Math.log10(Math.max(r.distance_m, 1e-3)), y: r.overall_dba }));
   return <div className="grid grid-cols-1 gap-5 2xl:grid-cols-2">
     <LineChart title="Noise directivity" unit="dBA" xLabel={angleLabel} xDomain={[0, end]} xTicks={end === 360 ? [0, 90, 180, 270, 360] : [0, 90, 180]} legend
-      series={[{ id: 'all', label: 'total', color: ORANGE, points: audible(directivity, 'overall_dba') },
-        { id: 'tones', label: 'tones', color: CYAN, dashed: true, points: audible(directivity, 'tonal_dba') },
-        { id: 'bb', label: 'broadband', color: VIOLET, dashed: true, points: audible(directivity, 'broadband_dba') }]} />
+      series={on ? withCompare(compare, [{ id: 'all', color: ORANGE, points: audible(directivity, 'overall_dba') }], 'all', pick((x) => audible(x.directivity || [], 'overall_dba')))
+        : [{ id: 'all', label: 'total', color: ORANGE, points: audible(directivity, 'overall_dba') },
+          { id: 'tones', label: 'tones', color: CYAN, dashed: true, points: audible(directivity, 'tonal_dba') },
+          { id: 'bb', label: 'broadband', color: VIOLET, dashed: true, points: audible(directivity, 'broadband_dba') }]} />
     <LineChart title={`Spectrum at ${formatValue(angle, 3)}°`} unit="dB" xLabel="Hz" xDomain={[Math.log10(20), Math.log10(20000)]}
       xTicks={[2, 3, 4]} formatXTick={(x) => DECADES[x] ?? x} legend digits={3}
-      series={[{ id: 'bands', label: 'one-third octave', color: VIOLET, points: spectrum.bands.filter((b) => b.spl_db > -20).map((b) => ({ x: Math.log10(b.frequency_hz), y: b.spl_db })) },
-        { id: 'tones', label: 'tones', color: CYAN, dashed: true, points: spectrum.tones.filter((t) => t.spl_db > -20).map((t) => ({ x: Math.log10(t.frequency_hz), y: t.spl_db })) }]} />
+      series={on ? withCompare(compare, [{ id: 'bands', color: VIOLET, points: bands(spectrum) }], 'bands', pick((x) => bands(x.spectrum)))
+        : [{ id: 'bands', label: 'one-third octave', color: VIOLET, points: bands(spectrum) },
+          { id: 'tones', label: 'tones', color: CYAN, dashed: true, points: spectrum.tones.filter((t) => t.spl_db > -20).map((t) => ({ x: Math.log10(t.frequency_hz), y: t.spl_db })) }]} />
     {byDistance && <LineChart title="Level against distance, loudest direction" unit="dBA" xLabel="m"
       xDomain={[Math.log10(byDistance[0].distance_m), Math.log10(byDistance[byDistance.length - 1].distance_m)]}
       xTicks={[1, 2, 3].filter((x) => x >= Math.log10(byDistance[0].distance_m) - 1e-9 && x <= Math.log10(byDistance[byDistance.length - 1].distance_m) + 1e-9)}
-      formatXTick={(x) => DECADES[x] ?? (x === 3 ? '1000' : x)} digits={3}
-      series={[{ id: 'd', color: ORANGE, points: byDistance.map((r) => ({ x: Math.log10(r.distance_m), y: r.overall_dba })) }]} />}
+      formatXTick={(x) => DECADES[x] ?? (x === 3 ? '1000' : x)} digits={3} legend={on}
+      series={withCompare(on ? compare : null, [{ id: 'd', color: ORANGE, points: distance(byDistance) }], 'd', pick((x) => distance(x.byDistance)))} />}
   </div>;
 }
 

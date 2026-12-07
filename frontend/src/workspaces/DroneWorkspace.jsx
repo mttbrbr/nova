@@ -60,7 +60,8 @@ function performanceCharts(result, compare) {
   </div>;
 }
 
-function flightCharts(result) {
+function flightCharts(result, compare) {
+  const theirs = (key) => (o) => (o.series?.time_s || []).map((x, i) => ({ x, y: o.series[key][i] }));
   const s = result.series;
   const t = s.time_s;
   const end = t[t.length - 1];
@@ -75,19 +76,20 @@ function flightCharts(result) {
   const motors = Array.from({ length: result.rotors }, (_, i) => line(`motor_${i + 1}`, rotorColor(i), `motor ${i + 1}`));
   return <div className="grid grid-cols-1 gap-5 2xl:grid-cols-2">
     <LineChart title="Position" unit="m" xLabel="time s" xDomain={[0, end]} xTicks={ticks} legend
-      series={[line('north', ORANGE, 'north'), line('north_ref', '#9AA3AE', 'north ref', true), line('east', CYAN, 'east'),
+      series={withCompare(compare, [line('north', ORANGE, compare?.active ? `north v${compare.currentVersion}` : 'north'), line('north_ref', '#9AA3AE', 'north ref', true), line('east', CYAN, 'east'),
         ...(s.east_ref && s.east_ref.some((x) => x) ? [line('east_ref', '#5FB0B7', 'east ref', true)] : []),
-        ...ghost('north', ORANGE, `north ${otherName}`), ...ghost('east', CYAN, `east ${otherName}`)]} />
+        ...ghost('north', ORANGE, `north ${otherName}`), ...ghost('east', CYAN, `east ${otherName}`)], 'north', theirs('north'))} />
     <LineChart title="Attitude" unit="°" xLabel="time s" xDomain={[0, end]} xTicks={ticks} legend
       series={[line('roll', ORANGE, 'roll'), line('pitch', CYAN, 'pitch'), line('yaw', VIOLET, 'yaw'), line('yaw_ref', '#9AA3AE', 'yaw ref', true),
         ...ghost('pitch', CYAN, `pitch ${otherName}`), ...ghost('yaw', VIOLET, `yaw ${otherName}`)]} />
     <LineChart title="Altitude" unit="m" xLabel="time s" xDomain={[0, end]} xTicks={ticks} legend
-      series={[line('altitude', ORANGE, 'altitude'), line('altitude_ref', ORANGE, 'reference', true)]} />
+      series={withCompare(compare, [line('altitude', ORANGE, compare?.active ? `altitude v${compare.currentVersion}` : 'altitude'), line('altitude_ref', ORANGE, 'reference', true)], 'altitude', theirs('altitude'))} />
     <LineChart title="Motor throttles" unit="0–1" xLabel="time s" xDomain={[0, end]} xTicks={ticks} legend series={motors} />
     {track && <LineChart title="Ground track (north against east)" unit="m north" xLabel="east m" xDomain={trackDomain} xTicks={[trackDomain[0], 0, trackDomain[1]]} legend
-      series={[{ id: 'track', color: ORANGE, label: 'flown', points: s.east.map((x, i) => ({ x, y: s.north[i] })) },
+      series={withCompare(compare, [{ id: 'track', color: ORANGE, label: compare?.active ? `flown v${compare.currentVersion}` : 'flown', points: s.east.map((x, i) => ({ x, y: s.north[i] })) },
         { id: 'track-ref', color: '#9AA3AE', label: 'reference', dashed: true, points: s.east_ref.map((x, i) => ({ x, y: s.north_ref[i] })) },
-        ...(other ? [{ id: 'track-other', color: CYAN, label: otherName, dashed: true, points: other.series.east.map((x, i) => ({ x, y: other.series.north[i] })) }] : [])]} />}
+        ...(other ? [{ id: 'track-other', color: CYAN, label: otherName, dashed: true, points: other.series.east.map((x, i) => ({ x, y: other.series.north[i] })) }] : [])],
+        'track', (o) => (o.series?.east || []).map((x, i) => ({ x, y: o.series.north[i] })))} />}
   </div>;
 }
 
@@ -492,7 +494,8 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
       </dl>
       <CompareTable compare={versionsCompare} result={acoustics} version={context.version}
         rows={[['Loudest direction', (r) => r.values.overall_dba, 'dBA', 3], ['Straight below', (r) => r.values.below_dba, 'dBA', 3], ['Tones', (r) => r.values.tonal_dba, 'dBA', 3], ['Broadband', (r) => r.values.broadband_dba, 'dBA', 3]]} />
-      <NoiseCharts directivity={acoustics.directivity} spectrum={acoustics.spectrum} angle={av.loudest_angle_deg} angleLabel="from above °" byDistance={acoustics.by_distance} />
+      <NoiseCharts directivity={acoustics.directivity} spectrum={acoustics.spectrum} angle={av.loudest_angle_deg} angleLabel="from above °" byDistance={acoustics.by_distance}
+        compare={versionsCompare} read={(o) => ({ directivity: o.directivity, spectrum: o.spectrum, byDistance: o.by_distance })} />
     </> : <ReadyCard title="Ready to compute the noise" detail="The noise of the vehicle in hover or in forward flight: directivity, spectrum, tones and broadband."
       estimate="A few seconds" runLabel="Compute noise" onRun={() => act('acoustics')} busy={busy} />)
     : view === 'control'
@@ -513,7 +516,7 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
         altitude loss {formatValue(metrics.failure_altitude_loss_m, 3)} m, largest tilt {formatValue(metrics.failure_max_tilt_deg, 3)}°,
         yaw rate at the end {formatValue(metrics.failure_final_yaw_rate_deg_s, 3)} °/s.</Notice>}
       {flight.comparison && <Comparison flight={flight} />}
-      {flightCharts(flight)}
+      {flightCharts(flight, versionsCompare)}
     </> : <ReadyCard title="Ready to simulate the flight" detail="The closed-loop response to the scenario, the margins and the motor commands."
       estimate="A few seconds" runLabel="Simulate" onRun={() => act('flight')} busy={busy} />)
     : (performance ? <>

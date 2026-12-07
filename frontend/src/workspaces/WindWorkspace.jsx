@@ -286,7 +286,9 @@ export default function WindWorkspace({ context, view = 'system', onOpenWorkflow
         rows={[['Sound power', (r) => r.values.sound_power_dba, 'dBA', 3], ['At the IEC position', (r) => r.values.reference_level_dba, 'dBA', 3], ['Tip speed', (r) => r.values.tip_speed_m_s, 'm/s', 3]]} />
       <NoiseCharts angleLabel="from downwind °" angle={0}
         directivity={noise.around.map((r) => ({ angle_deg: r.angle_deg, overall_dba: r.overall_dba, broadband_dba: r.overall_dba, tonal_dba: -100 }))}
-        spectrum={noise.spectrum} byDistance={noise.by_distance.map((r) => ({ distance_m: Math.max(r.distance_m, 2), overall_dba: r.overall_dba }))} />
+        spectrum={noise.spectrum} byDistance={noise.by_distance.map((r) => ({ distance_m: Math.max(r.distance_m, 2), overall_dba: r.overall_dba }))}
+        compare={compare} read={(o) => ({ directivity: (o.around || []).map((r) => ({ angle_deg: r.angle_deg, overall_dba: r.overall_dba })), spectrum: o.spectrum,
+          byDistance: (o.by_distance || []).map((r) => ({ distance_m: Math.max(r.distance_m, 2), overall_dba: r.overall_dba })) })} />
     </> : <ReadyCard title="Ready to compute the noise" detail="The sound power of the rotor, the level at the IEC position, the spectrum and the directivity."
       runLabel="Compute noise" onRun={act} busy={busy} />;
   }

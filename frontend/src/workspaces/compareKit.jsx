@@ -18,7 +18,8 @@ const remember = (projectId, ids) => { chosenByProject.set(projectId, ids); list
 
 const byVersion = (a, b) => String(b.version || '').localeCompare(String(a.version || ''), undefined, { numeric: true });
 
-export function useSectionCompare({ context, section, action, computable = true }) {
+// select(runs): the result to compare from what /runs returned (default: the run of `action`)
+export function useSectionCompare({ context, section, action, computable = true, select = null }) {
   const projectId = context?.project?.id;
   const currentId = context?.simulation?.id;
   const [versions, setVersions] = useState([]);
@@ -61,7 +62,9 @@ export function useSectionCompare({ context, section, action, computable = true 
     const v = versions.find((x) => x.id === id);
     const stored = runs[id];
     return { id, version: v?.version, name: v?.name, color: COLORS[i], dash: DASHES[i], loading: stored === null || stored === undefined,
-      result: stored?.[action]?.result || null };
+      result: (select ? select(stored) : stored?.[action]?.result) || null };
+    // select is a stable reader given inline by the page
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [chosen, versions, runs, action]);
   return { versions, chosen, toggle, others, compute, computing, error, active: others.length > 0, computable, currentVersion: context?.simulation?.version || '' };
 }
