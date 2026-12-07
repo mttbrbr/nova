@@ -9,6 +9,7 @@ import SectionView from '../ui/SectionView.jsx';
 import { formatValue, nacaFromName, nacaOutline } from '../lib/blade.js';
 import { PolarCharts } from './AnalysisStage.jsx';
 import { ReportBody } from './ResultsStage.jsx';
+import { PaneHandle, usePanes } from '../ui/Panes.jsx';
 
 // Small modal used for the airfoil forms: arrives from below, Escape or the backdrop closes it.
 function Modal({ title, onClose, children }) {
@@ -129,6 +130,7 @@ export default function LibraryWorkspace({ l }) {
   const [catalogue, setCatalogue] = useState(null);
   const [airfoilQuery, setAirfoilQuery] = useState('');
   const [dialog, setDialog] = useState(null);
+  const panes = usePanes('library', { left: [230, 250], right: [440, 520], min: { left: 200, right: 320 } });
   useEffect(() => { request('/v2/models').then(setCatalogue).catch(() => setCatalogue({ models: [], maturity: {} })); }, []);
   const projects = useProjectsLibrary({ currentProjectId: l.currentProjectId, currentSimulationId: l.currentSimulationId, onOpen: l.openProject, onResume: l.resume,
     onCompare: l.compareProjects, onCompareVersions: l.compareVersions, onExport: l.exportProject, onDelete: l.deleteProjects, onCount: setProjectCount });
@@ -143,7 +145,9 @@ export default function LibraryWorkspace({ l }) {
       <Button onClick={() => setDialog('new')}><Plus size={15} aria-hidden="true" />New airfoil</Button></> : null;
 
   let body;
-  if (l.tab === 'projects') body = <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[230px_minmax(0,1fr)] xl:grid-cols-[230px_minmax(0,1fr)_440px] wide:grid-cols-[250px_minmax(0,1fr)_520px] xl:overflow-hidden">
+  if (l.tab === 'projects') body = <div style={panes.style} className="relative grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[var(--nv-left)_minmax(0,1fr)] xl:grid-cols-[var(--nv-left)_minmax(0,1fr)_var(--nv-right)] xl:overflow-hidden">
+    <PaneHandle panes={panes} side="left" label="Resize the project filters" className="hidden md:block" />
+    <PaneHandle panes={panes} side="right" label="Resize the project detail" className="hidden xl:block" />
     <aside aria-label="Project filters" className="border-b border-nv-line p-4 md:border-b-0 md:border-r xl:overflow-y-auto">{projects.filters}</aside>
     <main aria-label="Projects" className="flex min-w-0 flex-col gap-4 px-6 py-5 xl:overflow-y-auto">{projects.main}</main>
     <section aria-label="Project detail" className="min-w-0 border-t border-nv-line px-6 py-5 md:col-start-2 xl:col-start-auto xl:overflow-y-auto xl:border-l xl:border-t-0">{projects.side}</section>

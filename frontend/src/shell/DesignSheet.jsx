@@ -1,6 +1,7 @@
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useCallback, useRef, useState } from 'react';
 import { StatusDot } from '../ui/controls.jsx';
+import { PaneHandle, usePanes } from '../ui/Panes.jsx';
 
 // Element registry for portal targets: stable callback refs that store each
 // mounted element in state so stages can render into it.
@@ -21,7 +22,10 @@ export function useTargets() {
 // the centre and right columns; closed ones compact to a title, a one-line summary
 // and a status dot. There is no second row of tabs.
 export default function DesignSheet({ sections, active, onSection, targetRef, runCard }) {
-  return <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[340px_minmax(0,1fr)] xl:grid-cols-[340px_minmax(0,1fr)_540px] xl:overflow-hidden wide:grid-cols-[360px_minmax(0,1fr)_640px]">
+  const panes = usePanes('design', { left: [340, 360], right: [540, 640] });
+  return <div style={panes.style} className="relative grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[var(--nv-left)_minmax(0,1fr)] xl:grid-cols-[var(--nv-left)_minmax(0,1fr)_var(--nv-right)] xl:overflow-hidden">
+    <PaneHandle panes={panes} side="left" label="Resize the design sheet" className="hidden md:block" />
+    <PaneHandle panes={panes} side="right" label="Resize the results panel" className="hidden xl:block" />
     <aside aria-label="Design sheet" className="flex min-w-0 flex-col gap-2 border-b border-nv-line px-4 py-5 md:row-span-2 md:border-b-0 md:border-r xl:row-span-1 xl:h-full xl:overflow-y-auto">
       <div className="px-2 pb-2"><span className="text-[15px] font-semibold">Design</span></div>
       <nav aria-label="Design stages" className="flex flex-col gap-2">

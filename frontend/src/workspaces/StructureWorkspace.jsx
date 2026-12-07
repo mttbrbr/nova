@@ -11,6 +11,7 @@ import ModesView, { entries } from './ModesView.jsx';
 import { CompositeSheet, LayupSide, LayupView, useLayupPreview } from './LayupEditor.jsx';
 import { announceSectionRun } from '../shell/useSectionStatus.js';
 import { CompareControl, CompareTable, useSectionCompare, withCompare } from './compareKit.jsx';
+import { PaneHandle, usePanes } from '../ui/Panes.jsx';
 
 // Structure workspace: the structural data of the open version (blade; hub, nacelle and tower for wind
 // turbines) and its structural runs on a chosen aerodynamic run. The aerodynamic geometry is read only.
@@ -213,6 +214,7 @@ export default function StructureWorkspace({ context, onNavigate }) {
 
   // other versions' structural runs need their own aerodynamic run: they are computed by opening the version
   const compare = useSectionCompare({ context, section: 'structure', action: 'runs', computable: false, select: (stored) => Array.isArray(stored) ? stored[0]?.result : null });
+  const panes = usePanes('structure', { left: [320, 380], right: [560, 690] });
   if (!simulation) return <NeedsVersion what="The structure" onNavigate={onNavigate} />;
   if (!supported) return <div className="mx-auto mt-16 max-w-xl p-6"><Notice tone="info">The Structure workspace covers rotors of the rotor engine (HAWT and marine propellers, and propellers set up there).
     The air-propeller design pipeline does not provide a rotor specification to it yet.</Notice></div>;
@@ -259,7 +261,9 @@ export default function StructureWorkspace({ context, onNavigate }) {
       </span>
     </header>
     {error && <div className="px-4 pt-3"><Notice tone="err" role="alert">{error}</Notice></div>}
-    <div className={`grid min-h-0 flex-1 ${composite ? 'grid-cols-[380px_minmax(0,1fr)_auto]' : 'grid-cols-[300px_minmax(0,1fr)_auto]'}`}>
+    <div style={panes.style} className="relative grid min-h-0 flex-1 grid-cols-[var(--nv-left)_minmax(0,1fr)_var(--nv-right)]">
+      <PaneHandle panes={panes} side="left" label="Resize the structure sheet" />
+      <PaneHandle panes={panes} side="right" label="Resize the 3-D panel" />
       <aside aria-label="Structure sheet" className="flex min-h-0 flex-col overflow-y-auto border-r border-nv-line px-4 py-2">
         <Section title="Blade" summary={bladeSummary(config.blade, run)} tone="ok" defaultOpen>
           <BladeInputs blade={config.blade} materials={record.materials || {}} catalogue={record.composite_catalogue}
@@ -328,7 +332,7 @@ export default function StructureWorkspace({ context, onNavigate }) {
         {result?.notes?.length > 0 && <details className="text-xs text-nv-muted"><summary className="cursor-pointer text-nv-reference">Model notes</summary>
           <div className="mt-2 flex flex-col gap-1.5">{result.notes.map((n) => <p key={n} className="m-0">{n}</p>)}</div></details>}
       </main>
-      <section aria-label="3-D structure" className="flex min-h-0 flex-col gap-3 overflow-y-auto border-l border-nv-line p-4" style={{ width: 'min(36vw, calc(100vh - 200px))' }}>
+      <section aria-label="3-D structure" className="flex min-h-0 flex-col gap-3 overflow-y-auto border-l border-nv-line p-4">
         <div className="relative aspect-square w-full shrink-0 overflow-hidden rounded-xl border border-nv-line">
           {result ? <ModeViewport layout={result.layout || result.campbell.layout} mode={current?.shape(opIndex)} amplitude={0.5} label={`${current?.label || ''} at the operating speed`} />
             : <div className="grid h-full place-items-center text-xs text-nv-muted">No structural run yet</div>}

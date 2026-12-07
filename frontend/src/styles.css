@@ -65,3 +65,6 @@ textarea {
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after { animation-duration: 1ms !important; animation-delay: 0ms !important; transition-duration: 1ms !important; scroll-behavior: auto !important; }
 }
+
+/* while a column edge is dragged: the resize cursor everywhere, no text selection */
+body.nv-resizing, body.nv-resizing * { cursor: col-resize !important; user-select: none !important; }

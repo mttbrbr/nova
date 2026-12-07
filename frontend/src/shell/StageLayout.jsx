@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react';
 import { createPortal } from 'react-dom';
+import { PaneHandle, usePanes } from '../ui/Panes.jsx';
 
 // Inside the Design workspace every stage is mounted at once and its three bands
 // are routed into the design sheet: inputs into the stage's section (when that
@@ -16,6 +17,7 @@ export function SheetStage({ stage, targets, active, lock = null, children }) {
 // everything stacks. See docs/UI_NAVIGATION.md for the breakpoint rules.
 export default function StageLayout({ inputsLabel, inputs, contentLabel, content, sideLabel, side, flush = false }) {
   const sheet = useContext(SheetContext);
+  const panes = usePanes('stage', { left: [300, 340], right: [500, 660] });
   if (sheet) {
     const { targets, active, lock } = sheet;
     // A run freezes the version's geometry: its inputs and editors become read-only
@@ -27,9 +29,11 @@ export default function StageLayout({ inputsLabel, inputs, contentLabel, content
     </>;
   }
   const columns = side
-    ? 'md:grid-cols-[300px_minmax(0,1fr)] xl:grid-cols-[300px_minmax(0,1fr)_500px] wide:grid-cols-[340px_minmax(0,1fr)_660px]'
-    : 'md:grid-cols-[300px_minmax(0,1fr)] wide:grid-cols-[340px_minmax(0,1fr)]';
-  return <div className={`grid min-h-0 flex-1 grid-cols-1 xl:overflow-hidden ${columns}`}>
+    ? 'md:grid-cols-[var(--nv-left)_minmax(0,1fr)] xl:grid-cols-[var(--nv-left)_minmax(0,1fr)_var(--nv-right)]'
+    : 'md:grid-cols-[var(--nv-left)_minmax(0,1fr)]';
+  return <div style={panes.style} className={`relative grid min-h-0 flex-1 grid-cols-1 xl:overflow-hidden ${columns}`}>
+    <PaneHandle panes={panes} side="left" label={`Resize ${inputsLabel || 'the inputs'}`} className="hidden md:block" />
+    {side && <PaneHandle panes={panes} side="right" label={`Resize ${sideLabel || 'the side panel'}`} className="hidden xl:block" />}
     <aside aria-label={inputsLabel} className={`flex min-w-0 flex-col gap-7 border-b border-nv-line px-6 py-6 md:border-b-0 md:border-r xl:h-full xl:overflow-y-auto ${side ? 'md:row-span-2 xl:row-span-1' : ''}`}>
       {inputs}
     </aside>

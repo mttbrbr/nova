@@ -3,6 +3,7 @@ import { ArrowRight, ChevronDown, ChevronRight, Loader2, Minus, Play, Plus, Save
 import { request } from '../backend.js';
 import { Button, Disclosure, StatusDot } from '../ui/controls.jsx';
 import { CompareControl } from './compareKit.jsx';
+import { PaneHandle, usePanes } from '../ui/Panes.jsx';
 
 // Shared pieces of the section pages (System, Power, Dynamics) so that every project type looks and works alike:
 // a sheet of collapsible groups on the left, results in the centre, context on the right, and in the header the same
@@ -118,9 +119,12 @@ export function SectionLayout({ header, sheet, centre, side }) {
 // one open (status dot and one-line summary when closed), the open section's inputs below its title; centre views
 // with tabs; on the right the latest-run card, a square picture and the data linked to the open view.
 export function SheetLayout({ header, title, sections, open, onOpen, views, view, onView, centre, side }) {
+  const panes = usePanes('sections', { left: [340, 360], right: [480, 600] });
   return <div className="relative flex min-h-0 flex-1 flex-col">
     {header}
-    <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[340px_minmax(0,1fr)] xl:grid-cols-[340px_minmax(0,1fr)_480px] xl:overflow-hidden wide:grid-cols-[360px_minmax(0,1fr)_600px]">
+    <div style={panes.style} className="relative grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[var(--nv-left)_minmax(0,1fr)] xl:grid-cols-[var(--nv-left)_minmax(0,1fr)_var(--nv-right)] xl:overflow-hidden">
+      <PaneHandle panes={panes} side="left" label={`Resize the ${title.toLowerCase()} sheet`} className="hidden md:block" />
+      <PaneHandle panes={panes} side="right" label="Resize the results panel" className="hidden xl:block" />
       <aside aria-label={`${title} sheet`} className="flex min-w-0 flex-col gap-2 border-b border-nv-line px-4 py-5 md:row-span-2 md:border-b-0 md:border-r xl:row-span-1 xl:h-full xl:overflow-y-auto">
         <div className="px-2 pb-2"><span className="text-[15px] font-semibold">{title}</span></div>
         <nav aria-label={`${title} sections`} className="flex flex-col gap-2">
