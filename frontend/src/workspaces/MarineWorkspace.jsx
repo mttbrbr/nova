@@ -5,6 +5,7 @@ import LineChart from '../ui/LineChart.jsx';
 import { Metric, Notice, Segmented } from '../ui/controls.jsx';
 import RunCard from '../shell/RunCard.jsx';
 import RotorViewport from '../ui/RotorViewport.jsx';
+import { CompareTable, useSectionCompare, withCompare } from './compareKit.jsx';
 import { NeedsVersion, Notes, NumberInput, OptimisationCard, PointTable, ReadyCard, SectionHeader, SheetLayout, configKey, savedAt, useAutoRun } from './sectionKit.jsx';
 import { announceSectionRun } from '../shell/useSectionStatus.js';
 
@@ -72,6 +73,7 @@ export default function MarineWorkspace({ context, view = 'system', onOpenWorkfl
   const actRef = useRef(null);
   useAutoRun({ scope: `${simulation?.id}:${view}`, open: Boolean(autoMode), live: autoMode === 'live', ready: Boolean(config && spec?.kind === 'marine'), busy,
     hasResult: Boolean({ wake, acoustics: noise, propulsion }[current]), inputs: config, run: (options) => actRef.current?.(current, options) });
+  const compare = useSectionCompare({ context, section: 'marine', action: current });
 
   if (!simulation) return <NeedsVersion what="The hull, propulsion and wake data" rotor="propeller" onNavigate={onNavigate} />;
   if (spec?.kind !== 'marine') return <div className="mx-auto mt-16 max-w-xl p-6"><Notice tone="info">This version is not a marine propeller of the rotor
@@ -202,6 +204,7 @@ export default function MarineWorkspace({ context, view = 'system', onOpenWorkfl
   const rows = propulsion?.rows || [];
   const v = propulsion?.values;
   const sp = (key, scale = 1) => rows.map((r) => ({ x: r.ship_speed_m_s, y: r[key] * scale }));
+  const osp = (key, scale = 1) => (o) => (o.rows || []).filter((r) => r[key] != null).map((r) => ({ x: r.ship_speed_m_s, y: r[key] * scale }));
   const speedAxis = rows.length ? axis(rows.map((r) => r.ship_speed_m_s)) : null;
   const diagram = propulsion?.engine_diagram;
   const dv = diagram?.values;
@@ -222,14 +225,18 @@ export default function MarineWorkspace({ context, view = 'system', onOpenWorkfl
         <Metric label="Propulsive efficiency" value={formatValue(v.design_propulsive_efficiency, 3)} sub={`η₀ ${formatValue(v.design_open_water_efficiency, 3)} · η_H ${formatValue(v.hull_efficiency, 3)}`} />
         <Metric label="Rotor speed at design" value={formatValue(v.design_rpm, 3)} unit="rpm" sub={`J ${formatValue(v.design_J, 3)}`} />
       </dl>
+      <CompareTable compare={compare} result={propulsion} version={context.version} runLabel="Compute propulsion of"
+        rows={[['Top speed', (r) => r.values.top_speed_m_s, 'm/s', 3], ['Brake power at design', (r) => r.values.design_brake_power_w, 'MW', 3, 1e-6],
+          ['Propulsive efficiency', (r) => r.values.design_propulsive_efficiency, '', 3], ['Rotor speed at design', (r) => r.values.design_rpm, 'rpm', 3]]} />
       {lens === 'speed' && <div className="grid grid-cols-1 gap-5 2xl:grid-cols-2">
         <LineChart title="Brake power" unit="MW" xLabel="speed m/s" xDomain={speedAxis.domain} xTicks={speedAxis.ticks}
-          legend series={[{ id: 'pb', label: 'calm water', color: ORANGE, points: sp('brake_power_w', 1e-6) },
+          legend series={withCompare(compare, [{ id: 'pb', label: compare.active ? `v${context.version} calm water` : 'calm water', color: ORANGE, points: sp('brake_power_w', 1e-6) },
             ...(rows[0]?.service_brake_power_w != null ? [{ id: 'ps', label: 'with sea margin', color: ORANGE, dashed: true, points: sp('service_brake_power_w', 1e-6) }] : []),
             ...(v.max_power_w ? [{ id: 'csr', label: 'service rating', color: '#9AA3AE', dashed: true,
-              points: speedAxis.domain.map((x) => ({ x, y: v.max_power_w * (v.service_rating_pct ?? 90) / 100 / 1e6 })) }] : [])]} />
+              points: speedAxis.domain.map((x) => ({ x, y: v.max_power_w * (v.service_rating_pct ?? 90) / 100 / 1e6 })) }] : [])], 'pb', osp('brake_power_w', 1e-6))} />
         <LineChart title="Efficiencies" unit="" xLabel="speed m/s" xDomain={speedAxis.domain} xTicks={speedAxis.ticks} legend
-          series={[{ id: 'e0', label: 'η₀', color: VIOLET, points: sp('open_water_efficiency') }, { id: 'ed', label: 'η_D', color: ORANGE, points: sp('propulsive_efficiency') }]} />
+          series={withCompare(compare, [{ id: 'e0', label: 'η₀', color: VIOLET, points: sp('open_water_efficiency') }, { id: 'ed', label: compare.active ? `η_D v${context.version}` : 'η_D', color: ORANGE, points: sp('propulsive_efficiency') }],
+            'ed', osp('propulsive_efficiency'))} />
       </div>}
       {lens === 'engine' && <div className="grid grid-cols-1 gap-5 2xl:grid-cols-2">
         {diagram ? <div className="flex flex-col gap-1.5">
@@ -279,6 +286,9 @@ export default function MarineWorkspace({ context, view = 'system', onOpenWorkfl
         <Metric label="Against the ICES limit" value={n.over_ices_db == null ? '—' : `${n.over_ices_db > 0 ? '+' : ''}${formatValue(n.over_ices_db, 3)}`} unit="dB"
           sub={n.over_ices_frequency_hz == null ? '' : `worst at ${formatValue(n.over_ices_frequency_hz, 3)} Hz`} />
       </dl>
+      <CompareTable compare={compare} result={noise} version={context.version} runLabel="Compute noise of"
+        rows={[['Source level', (r) => r.values.source_level_db, 'dB', 3], ['Blade-rate tone', (r) => r.values.blade_rate_tone_db, 'dB', 3],
+          ['Cavitating area', (r) => r.values.cavitating_area_pct, '% of disk', 2], ['Against ICES', (r) => r.values.over_ices_db, 'dB', 3]]} />
       {noiseLens === 'spectrum' && <LineChart title="Source spectrum in decidecade bands" unit="dB re 1 µPa at 1 m" xLabel="Hz" xDomain={[0, Math.log10(20000)]}
         xTicks={[0, 1, 2, 3, 4]} formatXTick={(x) => ({ 0: '1', 1: '10', 2: '100', 3: '1k', 4: '10k' }[x] ?? x)} legend digits={3} height={300}
         yDomain={[floor, top]}
@@ -296,7 +306,8 @@ export default function MarineWorkspace({ context, view = 'system', onOpenWorkfl
       {noiseLens === 'distance' && noise.by_distance.length > 0 && <LineChart title="Level against distance" unit="dB re 1 µPa" xLabel="m"
         xDomain={[0, Math.log10(noise.by_distance[noise.by_distance.length - 1].distance_m)]} xTicks={[0, 1, 2, 3, 4]}
         formatXTick={(x) => ({ 0: '1', 1: '10', 2: '100', 3: '1k', 4: '10k' }[x] ?? x)} digits={3} height={300}
-        series={[{ id: 'd', color: ORANGE, points: noise.by_distance.filter((r) => r.level_db != null).map((r) => ({ x: Math.log10(r.distance_m), y: r.level_db })) }]} />}
+        legend={compare.active} series={withCompare(compare, [{ id: 'd', color: ORANGE, points: noise.by_distance.filter((r) => r.level_db != null).map((r) => ({ x: Math.log10(r.distance_m), y: r.level_db })) }],
+          'd', (o) => (o.by_distance || []).filter((r) => r.level_db != null).map((r) => ({ x: Math.log10(r.distance_m), y: r.level_db })))} />}
     </> : <ReadyCard title="Ready to compute the underwater noise" detail="Where the propeller cavitates in the wake, the cavitation noise and the blade-rate tones."
       runLabel="Compute noise" onRun={() => act('acoustics')} busy={busy} />;
   } else {
@@ -311,9 +322,12 @@ export default function MarineWorkspace({ context, view = 'system', onOpenWorkfl
           sub={`r/R ${formatValue(wake.values.minimum_sigma_r_over_R, 2)} · ${formatValue(wake.values.minimum_sigma_angle_deg, 3)}°`} />
         <Metric label="Hull pressure pulses" value="—" sub="Holden: planned" />
       </dl>
+      <CompareTable compare={compare} result={wake} version={context.version} runLabel="Analyse"
+        rows={[['Blade-rate thrust', (r) => r.values.blade_rate_thrust_amplitude_pct, '%', 3], ['Lowest local σ', (r) => r.values.minimum_local_cavitation_number, '', 3]]} />
       <LineChart title="Thrust around the revolution" unit="kN" xLabel="angle °" xDomain={[0, 360]} xTicks={[0, 180, 360]} legend
-        series={[{ id: 'b', label: 'one blade', color: ORANGE, points: rot.map((r) => ({ x: r.azimuth_deg, y: r.blade_thrust_n / 1e3 })) },
-          { id: 'r', label: 'shaft ÷ blades', color: CYAN, points: rot.map((r) => ({ x: r.azimuth_deg, y: r.rotor_thrust_n / 1e3 / (spec.geometry?.blades || 1) })) }]} />
+        series={withCompare(compare, [{ id: 'b', label: compare.active ? `one blade v${context.version}` : 'one blade', color: ORANGE, points: rot.map((r) => ({ x: r.azimuth_deg, y: r.blade_thrust_n / 1e3 })) },
+          { id: 'r', label: 'shaft ÷ blades', color: CYAN, points: rot.map((r) => ({ x: r.azimuth_deg, y: r.rotor_thrust_n / 1e3 / (spec.geometry?.blades || 1) })) }],
+          'b', (o) => (o.rotation || []).map((r) => ({ x: r.azimuth_deg, y: r.blade_thrust_n / 1e3 })))} />
     </> : <ReadyCard title="Ready to analyse the propeller in the wake" detail="The blade-rate loads and the cavitation around the revolution."
       runLabel="Analyse in the wake" onRun={() => act('wake')} busy={busy} />;
   }
@@ -374,7 +388,7 @@ export default function MarineWorkspace({ context, view = 'system', onOpenWorkfl
   return <SheetLayout
     header={<SectionHeader title={titles[view]} context={context} kind="marine" busy={busy} dirty={dirty}
       onSave={() => save().catch((e) => setError(e.message))} onOptimise={onOpenWorkflow && view !== 'acoustics' ? optimise : null}
-      runLabel={runLabel} onRun={() => act(kind)} auto={autoMode} hasResult={view === 'system' ? undefined : Boolean(result)} />}
+      runLabel={runLabel} onRun={() => act(kind)} auto={autoMode} hasResult={view === 'system' ? undefined : Boolean(result)} compare={view === 'system' ? null : compare} />}
     title={{ system: 'Hull', power: 'Propulsion', dynamics: 'Wake', acoustics: 'Underwater noise' }[view]} sections={sections} open={openId} onOpen={setSheetOpen}
     views={view === 'power' && propulsion ? [['speed', 'Speed–power'], ['engine', 'Engine'], ...(propulsion.open_water ? [['water', 'Open water']] : [])] : null}
     {...(view === 'acoustics' ? { views: noise ? [['spectrum', 'Spectrum'], ['cavitation', 'Cavitation around the revolution'], ['distance', 'Distance']] : null,

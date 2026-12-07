@@ -62,7 +62,7 @@ export default function LineChart({ title, unit, series, height = 220, xDomain =
     <figcaption className="mb-2 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
       <span className="text-[13px] text-nv-ink">{title}{unit && <span className="ml-1.5 text-nv-muted">{unit}</span>}</span>
       {legend && <span className="flex gap-4 text-xs text-nv-muted">{visible.filter((item) => item.label).map((item) =>
-        <span key={item.id} className="inline-flex items-center gap-1.5"><svg width="16" height="4" aria-hidden="true"><line x1="0" x2="16" y1="2" y2="2" stroke={item.color} strokeWidth="2" strokeDasharray={item.dashed ? '4 3' : undefined} /></svg>{item.label}</span>)}</span>}
+        <span key={item.id} className="inline-flex items-center gap-1.5"><svg width="16" height="4" aria-hidden="true"><line x1="0" x2="16" y1="2" y2="2" stroke={item.color} strokeWidth="2" strokeDasharray={item.dash || (item.dashed ? '4 3' : undefined)} /></svg>{item.label}</span>)}</span>}
     </figcaption>
     <div ref={box} className="w-full">
       {!visible.length && !controlPoints?.length ? <div className="grid place-items-center rounded-md border border-dashed border-nv-edge text-xs text-nv-muted" style={{ height }}>{empty}</div> :
@@ -88,7 +88,7 @@ export default function LineChart({ title, unit, series, height = 220, xDomain =
         {selection != null && <line x1={sx(selection)} x2={sx(selection)} y1={margin.top} y2={margin.top + plotH} stroke="#FF8533" strokeDasharray="2 4" opacity=".6" />}
         {controlPoints && <polyline points={controlPoints.map((point) => `${sx(point.x)},${sy(point.y)}`).join(' ')} fill="none" stroke="#2A303A" strokeDasharray="3 4" />}
         {[...visible].reverse().map((item) => <polyline key={item.id} points={item.points.map((point) => `${sx(point.x)},${sy(point.y)}`).join(' ')}
-          fill="none" stroke={item.color} strokeWidth={item.width || (item.dashed ? 1.6 : 2.25)} strokeDasharray={item.dashed ? '6 5' : undefined} strokeLinejoin="round" />)}
+          fill="none" stroke={item.color} strokeWidth={item.width || (item.dashed ? 1.6 : 2.25)} strokeDasharray={item.dash || (item.dashed ? '6 5' : undefined)} strokeLinejoin="round" />)}
         {controlPoints?.map((point, index) => {
           const active = index === selectedPoint;
           return <g key={index}>

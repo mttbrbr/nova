@@ -3,6 +3,7 @@ import { request } from '../backend.js';
 import { formatValue } from '../lib/blade.js';
 import LineChart from '../ui/LineChart.jsx';
 import { Metric, Notice, SelectField } from '../ui/controls.jsx';
+import { CompareTable, useSectionCompare, withCompare } from './compareKit.jsx';
 import { Group, NeedsVersion, Notes, NumberInput, PointTable, ReadyCard, SectionHeader, SectionLayout, configKey, useAutoRun } from './sectionKit.jsx';
 import { NoiseCharts, SourceTable } from './acousticsKit.jsx';
 import { announceSectionRun } from '../shell/useSectionStatus.js';
@@ -42,6 +43,7 @@ export default function PropellerWorkspace({ context, view = 'system', canonical
   const actRef = useRef(null);
   useAutoRun({ scope: `${simulation?.id}:${view}`, open: true, live: autoMode === 'live', ready: Boolean(config), busy,
     hasResult: Boolean(results[current]), inputs: config, run: (options) => actRef.current?.(options) });
+  const compare = useSectionCompare({ context, section: 'propeller', action: current, computable: simulation?.kind === 'rotor' });
 
   if (!simulation) return <NeedsVersion what="The requirements and the motor" rotor="propeller" onNavigate={onNavigate} />;
   if (!config) return <div className="grid flex-1 place-items-center p-8 text-[13px] text-nv-muted">{error || 'Loading the propeller sections…'}</div>;
@@ -122,6 +124,9 @@ export default function PropellerWorkspace({ context, view = 'system', canonical
         <Metric label="Highest tip Mach" value={formatValue(v.max_tip_mach, 2)} sub={`limit ${formatValue(req.tip_mach_limit, 2)}`} />
         <Metric label="Highest current" value={formatValue(v.max_current_a, 3)} unit="A" sub={`limit ${formatValue(m.max_current_a, 3)} A`} />
       </dl>
+      <CompareTable compare={compare} result={out} version={context.version} runLabel="Check"
+        rows={[['Points met', (r) => r.values.points_met, '', 3], ['Static thrust', (r) => r.values.static_thrust_available_n, 'N', 3],
+          ['Highest tip Mach', (r) => r.values.max_tip_mach, '', 2], ['Highest current', (r) => r.values.max_current_a, 'A', 3]]} />
       <table className="w-full border-collapse text-[12.5px]"><caption className="pb-2 text-left text-[13px] font-medium text-nv-ink-strong">Operating points</caption>
         <thead><tr className="text-nv-muted">{['Point', 'V m/s', 'T N', 'rpm', 'Current A', 'Throttle', 'η propeller', 'η overall', 'Margin'].map((h) =>
           <th key={h} scope="col" className="py-1 text-right font-normal first:text-left">{h}</th>)}</tr></thead>
@@ -139,12 +144,18 @@ export default function PropellerWorkspace({ context, view = 'system', canonical
   } else if (view === 'power') {
     const curves = out?.curves || [];
     const maxCurrent = Math.max(1, ...curves.flatMap((c) => c.rows.map((r) => r.current_a)));
-    centre = out ? <div className="grid grid-cols-1 gap-5 2xl:grid-cols-2">
+    const first = (r) => r.curves?.[0]?.rows || [];
+    centre = out ? <div className="flex flex-col gap-5">
+      <CompareTable compare={compare} result={out} version={context.version} runLabel="Compute"
+        rows={[['Full-throttle thrust, first speed', (r) => Math.max(...first(r).map((x) => x.thrust_n)), 'N', 3], ['Peak current', (r) => Math.max(...first(r).map((x) => x.current_a)), 'A', 3]]} />
+      <div className="grid grid-cols-1 gap-5 2xl:grid-cols-2">
       <LineChart title="Thrust against current" unit="N" xLabel="current A" xDomain={[0, Math.ceil(maxCurrent)]} xTicks={ticks(0, Math.ceil(maxCurrent))} legend
-        series={curves.map((c, i) => ({ id: `t${i}`, label: `${formatValue(c.speed_m_s, 3)} m/s`, color: PALETTE[i % PALETTE.length], points: c.rows.map((r) => ({ x: r.current_a, y: r.thrust_n })) }))} />
+        series={withCompare(compare, curves.map((c, i) => ({ id: `t${i}`, label: `${formatValue(c.speed_m_s, 3)} m/s`, color: PALETTE[i % PALETTE.length], points: c.rows.map((r) => ({ x: r.current_a, y: r.thrust_n })) })),
+          't0', (o) => first(o).map((r) => ({ x: r.current_a, y: r.thrust_n })))} />
       <LineChart title="Thrust against throttle" unit="N" xLabel="throttle" xDomain={[0.3, 1]} xTicks={ticks(0.3, 1)} legend
-        series={curves.map((c, i) => ({ id: `u${i}`, label: `${formatValue(c.speed_m_s, 3)} m/s`, color: PALETTE[i % PALETTE.length], points: c.rows.map((r) => ({ x: r.throttle, y: r.thrust_n })) }))} />
-    </div> : <ReadyCard title="Ready to compute the motor map" detail="What the motor and the propeller deliver together, from part to full throttle."
+        series={withCompare(compare, curves.map((c, i) => ({ id: `u${i}`, label: `${formatValue(c.speed_m_s, 3)} m/s`, color: PALETTE[i % PALETTE.length], points: c.rows.map((r) => ({ x: r.throttle, y: r.thrust_n })) })),
+          'u0', (o) => first(o).map((r) => ({ x: r.throttle, y: r.thrust_n })))} />
+    </div></div> : <ReadyCard title="Ready to compute the motor map" detail="What the motor and the propeller deliver together, from part to full throttle."
       estimate="A few seconds" runLabel="Compute motor map" onRun={act} busy={busy} />;
   } else if (view === 'dynamics') {
     const v = out?.values;
@@ -155,8 +166,10 @@ export default function PropellerWorkspace({ context, view = 'system', canonical
         <Metric label="Blade passing" value={formatValue(v.blade_passing_hz, 4)} unit="Hz" sub={`${formatValue(v.rpm, 4)} rpm`} />
         <Metric label="Thrust" value={formatValue(v.thrust_n, 3)} unit="N" sub="mean over the revolution" />
       </dl>
-      <LineChart title="Blade thrust around the revolution" unit="N" xLabel="azimuth °" xDomain={[0, 360]} xTicks={[0, 180, 360]}
-        series={[{ id: 'b', color: ORANGE, points: rot.map((r) => ({ x: r.azimuth_deg, y: r.blade_thrust_n })) }]} />
+      <CompareTable compare={compare} result={out} version={context.version} runLabel="Solve"
+        rows={[['Once-per-revolution load', (r) => r.values.blade_thrust_1p_pct, '%', 3], ['Thrust', (r) => r.values.thrust_n, 'N', 3], ['Blade passing', (r) => r.values.blade_passing_hz, 'Hz', 4]]} />
+      <LineChart title="Blade thrust around the revolution" unit="N" xLabel="azimuth °" xDomain={[0, 360]} xTicks={[0, 180, 360]} legend={compare.active}
+        series={withCompare(compare, [{ id: 'b', color: ORANGE, points: rot.map((r) => ({ x: r.azimuth_deg, y: r.blade_thrust_n })) }], 'b', (o) => (o.rotation || []).map((r) => ({ x: r.azimuth_deg, y: r.blade_thrust_n })))} />
     </> : <ReadyCard title="Ready to solve the installation" detail="The propeller at an angle to the flow: the once-per-revolution load on each blade."
       estimate="A few seconds" runLabel="Solve installation" onRun={act} busy={busy} />;
   } else {
@@ -169,6 +182,8 @@ export default function PropellerWorkspace({ context, view = 'system', canonical
         <Metric label="Blade passing" value={formatValue(v.blade_passing_hz, 4)} unit="Hz" sub={`${formatValue(v.rpm, 4)} rpm`} />
         <Metric label="Operating point" value={v.point} sub={`${formatValue(v.shaft_angle_deg, 2)}° to the flow`} />
       </dl>
+      <CompareTable compare={compare} result={out} version={context.version} runLabel="Compute noise of"
+        rows={[['Loudest direction', (r) => r.values.overall_dba, 'dBA', 3], ['Tones', (r) => r.values.tonal_dba, 'dBA', 3], ['Broadband', (r) => r.values.broadband_dba, 'dBA', 3]]} />
       <NoiseCharts directivity={out.directivity} spectrum={out.spectrum} angle={v.loudest_angle_deg} />
     </> : <ReadyCard title="Ready to compute the noise" detail="Tones and broadband noise of the propeller at the chosen operating point, with directivity and spectrum."
       estimate="A few seconds" runLabel="Compute noise" onRun={act} busy={busy} />;
@@ -180,7 +195,7 @@ export default function PropellerWorkspace({ context, view = 'system', canonical
   const labels = { requirements: 'Check requirements', motor: 'Compute motor map', installation: view === 'acoustics' ? 'Compute noise' : 'Solve installation' };
   return <SectionLayout
     header={<SectionHeader title={titles[view]} context={context} kind="propeller" busy={busy} dirty={dirty}
-      onSave={() => save().catch((e) => setError(e.message))} onOptimise={null} runLabel={labels[run]} onRun={act} auto={autoMode} hasResult={Boolean(out)} />}
+      onSave={() => save().catch((e) => setError(e.message))} onOptimise={null} runLabel={labels[run]} onRun={act} auto={autoMode} hasResult={Boolean(out)} compare={compare} />}
     sheet={sheet}
     centre={<>{error && <Notice tone="err">{error}</Notice>}{centre}</>}
     side={side} />;

@@ -3,6 +3,7 @@ import { request } from '../backend.js';
 import { formatValue } from '../lib/blade.js';
 import LineChart from '../ui/LineChart.jsx';
 import { Button, Metric, Notice, Segmented, SelectField } from '../ui/controls.jsx';
+import { CompareTable, useSectionCompare, withCompare } from './compareKit.jsx';
 import { NeedsVersion, Notes, NumberInput, OptimisationCard, PointTable, ReadyCard, SectionHeader, SheetLayout, configKey, useAutoRun } from './sectionKit.jsx';
 import DroneViewport, { rotorColor } from '../ui/DroneViewport.jsx';
 import RunCard from '../shell/RunCard.jsx';
@@ -36,17 +37,20 @@ function layoutRotors(configuration, arm) {
   });
 }
 
-function performanceCharts(result) {
+function performanceCharts(result, compare) {
   const rows = result.flight;
+  const other = (key, scale = 1) => (o) => (o.flight || []).map((r) => ({ x: r.speed_m_s, y: r[key] * scale }));
   const points = (key, scale = 1) => rows.map((r) => ({ x: r.speed_m_s, y: r[key] * scale }));
   const top = Math.max(...rows.map((r) => r.speed_m_s), 1);
   const ticks = [0, top / 2, top];
   return <div className="grid grid-cols-1 gap-5 2xl:grid-cols-2">
     <LineChart title="Electrical power" unit="W" xLabel="speed m/s" xDomain={[0, top]} xTicks={ticks} legend
-      series={[{ id: 'p', label: 'total', color: ORANGE, points: points('electrical_power_w') },
-        { id: 'i', label: 'rotor–rotor interference', color: CYAN, dashed: true, points: points('interference_power_w') }]} />
-    <LineChart title="Endurance" unit="min" xLabel="speed m/s" xDomain={[0, top]} xTicks={ticks} series={[{ id: 'e', color: CYAN, points: points('endurance_min') }]} />
-    <LineChart title="Range" unit="km" xLabel="speed m/s" xDomain={[0, top]} xTicks={ticks} series={[{ id: 'r', color: VIOLET, points: points('range_km') }]} />
+      series={withCompare(compare, [{ id: 'p', label: compare?.active ? `total v${compare.currentVersion}` : 'total', color: ORANGE, points: points('electrical_power_w') },
+        ...(compare?.active ? [] : [{ id: 'i', label: 'rotor–rotor interference', color: CYAN, dashed: true, points: points('interference_power_w') }])], 'p', other('electrical_power_w'))} />
+    <LineChart title="Endurance" unit="min" xLabel="speed m/s" xDomain={[0, top]} xTicks={ticks} legend={compare?.active}
+      series={withCompare(compare, [{ id: 'e', color: CYAN, points: points('endurance_min') }], 'e', other('endurance_min'))} />
+    <LineChart title="Range" unit="km" xLabel="speed m/s" xDomain={[0, top]} xTicks={ticks} legend={compare?.active}
+      series={withCompare(compare, [{ id: 'r', color: VIOLET, points: points('range_km') }], 'r', other('range_km'))} />
     <LineChart title="Throttle and tilt" unit="% / °" xLabel="speed m/s" xDomain={[0, top]} xTicks={ticks} legend
       series={[{ id: 't', label: 'throttle %', color: ORANGE, points: points('throttle', 100) }, { id: 'a', label: 'tilt °', color: CYAN, dashed: true, points: points('tilt_deg') }]} />
     {result.battery_curve?.length > 1 && <LineChart title="Battery voltage in hover" unit="V" xLabel="charge used %"
@@ -213,6 +217,8 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
   useAutoRun({ scope: `${simulation?.id}:${view}`, open: canRun, ready: Boolean(config), busy,
     hasResult: Boolean(view === 'structure' ? performance?.summary?.frame_modes : { flight, acoustics, performance }[current]), inputs: config,
     run: (options) => actRef.current?.(current, options) });
+  // the other versions' propeller geometry is not at hand here: their missing results are computed by opening them
+  const versionsCompare = useSectionCompare({ context, section: 'drone', action: current, computable: false });
   if (!simulation) return <NeedsVersion what="The vehicle, power and control data" rotor="propeller" onNavigate={onNavigate} />;
   if (!config) return <div className="grid flex-1 place-items-center p-8 text-[13px] text-nv-muted">{error || 'Loading the drone…'}</div>;
 
@@ -484,6 +490,8 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
         <Metric label="Tones" value={formatValue(av.tonal_dba, 3)} unit="dBA" sub={`blade passing ${formatValue(av.blade_passing_hz, 4)} Hz`} />
         <Metric label="Broadband" value={formatValue(av.broadband_dba, 3)} unit="dBA" sub={av.speed_m_s ? `${formatValue(av.speed_m_s, 3)} m/s · tilt ${formatValue(av.tilt_deg, 2)}°` : `hover · ${formatValue(av.rpm, 4)} rpm`} />
       </dl>
+      <CompareTable compare={versionsCompare} result={acoustics} version={context.version}
+        rows={[['Loudest direction', (r) => r.values.overall_dba, 'dBA', 3], ['Straight below', (r) => r.values.below_dba, 'dBA', 3], ['Tones', (r) => r.values.tonal_dba, 'dBA', 3], ['Broadband', (r) => r.values.broadband_dba, 'dBA', 3]]} />
       <NoiseCharts directivity={acoustics.directivity} spectrum={acoustics.spectrum} angle={av.loudest_angle_deg} angleLabel="from above °" byDistance={acoustics.by_distance} />
     </> : <ReadyCard title="Ready to compute the noise" detail="The noise of the vehicle in hover or in forward flight: directivity, spectrum, tones and broadband."
       estimate="A few seconds" runLabel="Compute noise" onRun={() => act('acoustics')} busy={busy} />)
@@ -497,6 +505,9 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
           : <Metric label="Step settling (±10 %)" value={metrics.north_settling_s == null ? '—' : formatValue(metrics.north_settling_s, 3)} unit="s" sub={`overshoot ${formatValue(metrics.north_overshoot_pct, 3)} %`} />}
         <Metric label="Gust drift" value={metrics.gust_drift_m == null ? '—' : formatValue(metrics.gust_drift_m, 3)} unit={metrics.gust_drift_m == null ? 'gust after end' : 'm'} sub={`saturated ${formatValue(metrics.saturation_pct, 2)} %`} />
       </dl>
+      <CompareTable compare={versionsCompare} result={flight} version={context.version}
+        rows={[['Roll phase margin', (r) => r.margins.roll_rate_phase_margin_deg ?? r.margins.roll_input_phase_margin_deg, '°', 3], ['Step overshoot', (r) => r.metrics.north_overshoot_pct, '%', 3],
+          ['Tracking error', (r) => r.metrics.tracking_error_rms_m, 'm', 3], ['Gust drift', (r) => r.metrics.gust_drift_m, 'm', 3], ['Saturated', (r) => r.metrics.saturation_pct, '%', 2]]} />
       {metrics.failure_recovered != null && <Notice tone={metrics.failure_recovered ? 'ok' : 'err'}>
         Motor {flight.scenario.failure_motor} failure at {formatValue(flight.scenario.failure_time_s, 2)} s: {metrics.failure_recovered ? 'recovered' : 'not recovered'} —
         altitude loss {formatValue(metrics.failure_altitude_loss_m, 3)} m, largest tilt {formatValue(metrics.failure_max_tilt_deg, 3)}°,
@@ -512,7 +523,10 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
         <Metric label="Thrust / weight" value={formatValue(summary.thrust_to_weight, 3)} sub={`FoM ${formatValue(summary.figure_of_merit, 2)}`} />
         <Metric label="Best range" value={summary.best_range_km == null ? '—' : formatValue(summary.best_range_km, 3)} unit="km" sub={summary.best_range_speed_m_s == null ? '' : `at ${formatValue(summary.best_range_speed_m_s, 3)} m/s`} />
       </dl>
-      {performanceCharts(performance)}
+      <CompareTable compare={versionsCompare} result={performance} version={context.version}
+        rows={[['Hover endurance', (r) => r.summary.hover_endurance_min, 'min', 3], ['Hover power', (r) => r.summary.hover_power_w, 'W', 3], ['Thrust / weight', (r) => r.summary.thrust_to_weight, '', 3],
+          ['Best range', (r) => r.summary.best_range_km, 'km', 3]]} />
+      {performanceCharts(performance, versionsCompare)}
     </> : <ReadyCard title="Ready to compute the performance" detail="Hover, endurance and forward flight of the vehicle with this propeller, motor and battery."
       estimate="A few seconds" runLabel="Compute performance" onRun={() => act('performance')} busy={busy} />);
 
@@ -551,7 +565,10 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
         <Metric label="Thrust / weight" value={formatValue(summary.thrust_to_weight, 3)} sub={`FoM ${formatValue(summary.figure_of_merit, 2)}`} />
         <Metric label="Best range" value={summary.best_range_km == null ? '—' : formatValue(summary.best_range_km, 3)} unit="km" sub={summary.best_range_speed_m_s == null ? '' : `at ${formatValue(summary.best_range_speed_m_s, 3)} m/s`} />
       </dl>
-      {performanceCharts(performance)}
+      <CompareTable compare={versionsCompare} result={performance} version={context.version}
+        rows={[['Hover endurance', (r) => r.summary.hover_endurance_min, 'min', 3], ['Hover power', (r) => r.summary.hover_power_w, 'W', 3], ['Thrust / weight', (r) => r.summary.thrust_to_weight, '', 3],
+          ['Best range', (r) => r.summary.best_range_km, 'km', 3]]} />
+      {performanceCharts(performance, versionsCompare)}
     </>;
   const optimisationCard = <OptimisationCard kept={optimisation} section="drone" simulationId={simulation.id} view={section} label="Drone" busy={busy}
     onApplied={async (out) => { await onApplied?.(out); load(); }} onShowWorkflow={onShowWorkflow} onError={setError} />;
@@ -601,7 +618,7 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
       header={<SectionHeader title={structure ? 'Structure · frame' : 'System · vehicle'} context={context} kind="drone" busy={busy} dirty={dirty}
         onSave={() => save().catch((e) => setError(e.message))} onOptimise={onOpenWorkflow ? optimise : null}
         runLabel={structure ? 'Compute frame' : 'Compute performance'} onRun={() => act('performance')} auto={canRun ? 'open' : null}
-        hasResult={Boolean(structure ? summary?.frame_modes : performance)} />}
+        hasResult={Boolean(structure ? summary?.frame_modes : performance)} compare={structure ? null : versionsCompare} />}
       title={structure ? 'Frame' : 'Vehicle'} sections={sections} open={open} onOpen={(id) => { setSheetOpen(id); if (id === 'wing' && vtolOut) setLens('cruise'); }}
       views={structure ? null : sheetViews} view={lensView} onView={setLens}
       centre={<>{error && <Notice tone="err">{error}</Notice>}{structure ? structureCentre : vehicleCentre}</>}
@@ -640,7 +657,7 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
     header={<SectionHeader title={titles[view]} context={context} kind="drone" busy={busy} dirty={dirty}
       onSave={() => save().catch((e) => setError(e.message))} onOptimise={onOpenWorkflow ? optimise : null}
       runLabel={runKind === 'flight' ? 'Simulate' : runKind === 'acoustics' ? 'Compute noise' : 'Compute performance'} onRun={() => act(runKind)} auto="open"
-      hasResult={Boolean({ flight, acoustics, performance }[runKind])} />}
+      hasResult={Boolean({ flight, acoustics, performance }[runKind])} compare={versionsCompare} />}
     title={{ propulsion: 'Motor and battery', acoustics: 'Noise', control: 'Flight control' }[view]} sections={sections} open={openId} onOpen={setSheetOpen}
     centre={<>{error && <Notice tone="err">{error}</Notice>}{centre}</>}
     side={<>

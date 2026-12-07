@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, ChevronDown, ChevronRight, Loader2, Minus, Play, Plus, Save, Sigma } from 'lucide-react';
 import { request } from '../backend.js';
 import { Button, Disclosure, StatusDot } from '../ui/controls.jsx';
+import { CompareControl } from './compareKit.jsx';
 
 // Shared pieces of the section pages (System, Power, Dynamics) so that every project type looks and works alike:
 // a sheet of collapsible groups on the left, results in the centre, context on the right, and in the header the same
@@ -69,13 +70,14 @@ export function useAutoRun({ scope, open = false, live = false, ready, hasResult
 
 // auto: 'live' when the page follows every change (the run button becomes secondary), 'open' when it computes on open.
 // hasResult false: the centre shows a ReadyCard with the run, so the header does not repeat it.
-export function SectionHeader({ title, context, kind, busy, dirty, onSave, onOptimise, runLabel, onRun, auto = null, hasResult }) {
+export function SectionHeader({ title, context, kind, busy, dirty, onSave, onOptimise, runLabel, onRun, auto = null, hasResult, compare = null }) {
   return <header className="flex flex-wrap items-center gap-3 border-b border-nv-line px-4 py-2.5">
     <span className="text-[13px] font-medium text-nv-ink-strong">{title}</span>
     <span className="text-[12.5px] text-nv-muted">{context.simulationName} · v {context.version} · {kind}</span>
     <span className="flex-1" />
     {auto === 'live' && <span role="status" className="inline-flex items-center gap-1.5 text-xs text-nv-muted">
       {busy ? <><Loader2 size={13} className="animate-spin" aria-hidden="true" />Updating…</> : 'Updates with every change'}</span>}
+    {compare && <CompareControl compare={compare} />}
     <Button disabled={busy || !dirty} onClick={onSave}><Save size={14} aria-hidden="true" /> Save</Button>
     {onOptimise && <Button disabled={busy} onClick={onOptimise}><Sigma size={14} aria-hidden="true" /> Optimise</Button>}
     {hasResult !== false && <Button variant={auto === 'live' ? 'secondary' : 'primary'} disabled={busy} onClick={() => onRun()}><Play size={14} aria-hidden="true" /> {busy ? 'Running…' : runLabel}</Button>}

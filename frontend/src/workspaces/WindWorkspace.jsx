@@ -7,6 +7,7 @@ import RunCard from '../shell/RunCard.jsx';
 import RotorViewport from '../ui/RotorViewport.jsx';
 import { NeedsVersion, Notes, NumberInput, OptimisationCard, ReadyCard, SectionHeader, SheetLayout, configKey, savedAt, useAutoRun } from './sectionKit.jsx';
 import { NoiseCharts, SourceTable } from './acousticsKit.jsx';
+import { CompareTable, useSectionCompare, withCompare } from './compareKit.jsx';
 import { announceSectionRun } from '../shell/useSectionStatus.js';
 
 // Wind-turbine project sections (HAWT and VAWT): System = site and turbine, Power = drivetrain, power curve, energy and
@@ -61,6 +62,8 @@ export default function WindWorkspace({ context, view = 'system', onOpenWorkflow
   const actRef = useRef(null);
   useAutoRun({ scope: `${simulation?.id}:${current}`, open: Boolean(autoMode), live: autoMode === 'live', ready: Boolean(config && turbine), busy,
     hasResult: Boolean({ site, power, dynamics, acoustics: noise }[current]), inputs: config, run: (options) => actRef.current?.(options) });
+  const compare = useSectionCompare({ context, section: 'wind', action: current });
+  const cmp = (series, id, pick) => withCompare(compare, series, id, pick);
 
   if (!simulation) return <NeedsVersion what="The site and power data" onNavigate={onNavigate} />;
   if (!turbine) return <div className="mx-auto mt-16 max-w-xl p-6"><Notice tone="info">This version is not a wind turbine of the rotor engine: open a
@@ -194,12 +197,17 @@ export default function WindWorkspace({ context, view = 'system', onOpenWorkflow
         <Metric label="Turbine class" value={`${s.turbine_class}${s.turbulence_category}`} sub={`limit ${formatValue(v.class_mean_limit_m_s, 3)} m/s · I_ref ${formatValue(v.turbulence_reference, 2)}`} />
         <Metric label="Power density" value={formatValue(v.power_density_w_m2, 3)} unit="W/m²" sub="at hub height" />
       </dl>
+      <CompareTable compare={compare} result={site} version={context.version} runLabel="Compute site of"
+        rows={[['Mean wind at hub', (r) => r.values.mean_wind_hub_m_s, 'm/s', 3], ['Hours operating', (r) => r.values.hours_operating, 'h/yr', 4], ['Power density', (r) => r.values.power_density_w_m2, 'W/m²', 3]]} />
       <div className="grid grid-cols-1 gap-5 2xl:grid-cols-2">
-        <LineChart title="Wind speed distribution" unit="h/yr" xLabel="wind speed m/s" xDomain={[0, 30]} xTicks={ticks(0, 30)}
-          series={[{ id: 'h', color: CYAN, points: site.bins.map((b) => ({ x: b.wind_speed_m_s, y: b.hours_per_year })) }]} />
-        <LineChart title="Shear profile" unit="m" xLabel="mean wind m/s" xDomain={[Math.floor(Math.min(...site.profile.map((r) => r.mean_wind_m_s))), Math.ceil(Math.max(...site.profile.map((r) => r.mean_wind_m_s)))]}
-          xTicks={ticks(Math.floor(Math.min(...site.profile.map((r) => r.mean_wind_m_s))), Math.ceil(Math.max(...site.profile.map((r) => r.mean_wind_m_s))))}
-          series={[{ id: 'z', color: ORANGE, points: site.profile.map((r) => ({ x: r.mean_wind_m_s, y: r.height_m })) }]} />
+        <LineChart title="Wind speed distribution" unit="h/yr" xLabel="wind speed m/s" xDomain={[0, 30]} xTicks={ticks(0, 30)} legend={compare.active}
+          series={cmp([{ id: 'h', color: CYAN, points: site.bins.map((b) => ({ x: b.wind_speed_m_s, y: b.hours_per_year })) }], 'h', (r) => r.bins.map((b) => ({ x: b.wind_speed_m_s, y: b.hours_per_year })))} />
+        {(() => {
+          const shear = cmp([{ id: 'z', color: ORANGE, points: site.profile.map((r) => ({ x: r.mean_wind_m_s, y: r.height_m })) }], 'z', (o) => o.profile.map((r) => ({ x: r.mean_wind_m_s, y: r.height_m })));
+          const xs = shear.flatMap((x) => x.points.map((pt) => pt.x));
+          const lo = Math.floor(Math.min(...xs)), hi = Math.ceil(Math.max(...xs));
+          return <LineChart title="Shear profile" unit="m" xLabel="mean wind m/s" xDomain={[lo, hi]} xTicks={ticks(lo, hi)} legend={compare.active} series={shear} />;
+        })()}
       </div>
     </> : <ReadyCard title="Ready to compute the site" detail="The wind at hub height, its distribution over the year and the turbine class check."
       runLabel="Compute site" onRun={act} busy={busy} />;
@@ -214,18 +222,22 @@ export default function WindWorkspace({ context, view = 'system', onOpenWorkflow
         <Metric label="Cp max" value={formatValue(v.cp_max, 3)} sub={`at λ ${formatValue(v.optimum_tip_speed_ratio, 3)} (Rotor)`} />
         <Metric label="LCOE" value={v.lcoe_per_mwh == null ? '—' : formatValue(v.lcoe_per_mwh, 3)} unit="per MWh" sub={v.lcoe_per_mwh == null ? 'give the costs' : 'currency of the costs'} />
       </dl>
+      <CompareTable compare={compare} result={power} version={context.version} runLabel="Compute power of"
+        rows={[['Annual energy', (r) => r.values.aep_mwh, 'MWh', 4], ['Capacity factor', (r) => r.values.capacity_factor, '%', 3, 100], ['Cp max', (r) => r.values.cp_max, '', 3],
+          ['LCOE', (r) => r.values.lcoe_per_mwh, 'per MWh', 3]]} />
       {lens !== 'energy' ? <div className="grid grid-cols-1 gap-5 2xl:grid-cols-2">
         <LineChart title="Power curve" unit="kW" xLabel="wind speed m/s" xDomain={[0, vmax]} xTicks={ticks(0, vmax)} legend
-          series={[{ id: 'e', label: 'electrical', color: ORANGE, points: rows.map((r) => ({ x: r.wind_speed_m_s, y: r.power_w / 1e3 })) },
-            { id: 'r', label: 'rotor', color: ORANGE, dashed: true, points: rows.map((r) => ({ x: r.wind_speed_m_s, y: r.rotor_power_w / 1e3 })) }]} />
-        <LineChart title="Rotor speed" unit="rpm" xLabel="wind speed m/s" xDomain={[0, vmax]} xTicks={ticks(0, vmax)}
-          series={[{ id: 'n', color: GREY, points: rows.map((r) => ({ x: r.wind_speed_m_s, y: r.rpm })) }]} />
+          series={cmp([{ id: 'e', label: compare.active ? `v${context.version} electrical` : 'electrical', color: ORANGE, points: rows.map((r) => ({ x: r.wind_speed_m_s, y: r.power_w / 1e3 })) },
+            ...(compare.active ? [] : [{ id: 'r', label: 'rotor', color: ORANGE, dashed: true, points: rows.map((r) => ({ x: r.wind_speed_m_s, y: r.rotor_power_w / 1e3 })) }])],
+          'e', (o) => o.rows.map((r) => ({ x: r.wind_speed_m_s, y: r.power_w / 1e3 })))} />
+        <LineChart title="Rotor speed" unit="rpm" xLabel="wind speed m/s" xDomain={[0, vmax]} xTicks={ticks(0, vmax)} legend={compare.active}
+          series={cmp([{ id: 'n', color: ORANGE, points: rows.map((r) => ({ x: r.wind_speed_m_s, y: r.rpm })) }], 'n', (o) => o.rows.map((r) => ({ x: r.wind_speed_m_s, y: r.rpm })))} />
       </div> : <div className="grid grid-cols-1 gap-5 2xl:grid-cols-2">
         <LineChart title="Energy by wind speed" unit="MWh/yr" xLabel="wind speed m/s" xDomain={[0, vmax]} xTicks={ticks(0, vmax)}
-          series={[{ id: 'b', color: CYAN, points: power.energy_by_bin.map((b) => ({ x: b.wind_speed_m_s, y: b.energy_kwh / 1e3 })) }]} />
+          legend={compare.active} series={cmp([{ id: 'b', color: CYAN, points: power.energy_by_bin.map((b) => ({ x: b.wind_speed_m_s, y: b.energy_kwh / 1e3 })) }], 'b', (o) => o.energy_by_bin.map((b) => ({ x: b.wind_speed_m_s, y: b.energy_kwh / 1e3 })))} />
         <LineChart title="Power coefficient" unit="Cp" xLabel="λ" xDomain={[power.cp_curve[0]?.tip_speed_ratio ?? 0, power.cp_curve[power.cp_curve.length - 1]?.tip_speed_ratio ?? 1]}
           xTicks={ticks(power.cp_curve[0]?.tip_speed_ratio ?? 0, power.cp_curve[power.cp_curve.length - 1]?.tip_speed_ratio ?? 1)}
-          series={[{ id: 'cp', color: VIOLET, points: power.cp_curve.map((r) => ({ x: r.tip_speed_ratio, y: r.CP })) }]} />
+          legend={compare.active} series={cmp([{ id: 'cp', color: VIOLET, points: power.cp_curve.map((r) => ({ x: r.tip_speed_ratio, y: r.CP })) }], 'cp', (o) => o.cp_curve.map((r) => ({ x: r.tip_speed_ratio, y: r.CP })))} />
       </div>}
     </> : <ReadyCard title="Ready to compute the power curve" detail="The power curve, the annual energy, the capacity factor and, with the costs, the LCOE."
       estimate={hawt ? null : 'A few seconds'} runLabel="Compute power curve" onRun={act} busy={busy} />;
@@ -241,16 +253,20 @@ export default function WindWorkspace({ context, view = 'system', onOpenWorkflow
           sub={v.pitch_loop_crossover_rad_s == null ? '' : `at ${formatValue(v.pitch_loop_crossover_rad_s, 3)} rad/s`} />
         <Metric label="Peak power" value={formatValue(v.max_power_ratio * 100, 3)} unit="% rated" sub={`pitch ${formatValue(v.final_pitch_deg, 3)}° (steady ${formatValue(v.steady_pitch_deg, 3)}°)`} />
       </dl>
+      <CompareTable compare={compare} result={dynamics} version={context.version} runLabel="Simulate"
+        rows={[['Overshoot', (r) => r.values.rotor_speed_overshoot_pct, '%', 3], ['Settling', (r) => r.values.settling_time_s, 's', 3],
+          ['Phase margin', (r) => r.values.pitch_loop_phase_margin_deg, '°', 3], ['Peak power', (r) => r.values.max_power_ratio, '% rated', 3, 100]]} />
       <div className="grid grid-cols-1 gap-5 2xl:grid-cols-2">
         <LineChart title="Rotor speed" unit="rpm" xLabel="time s" xDomain={[0, end]} xTicks={ticks(0, end)} legend
-          series={[{ id: 'w', label: 'rotor', color: ORANGE, points: series.map((r) => ({ x: r.time_s, y: r.rotor_speed * 30 / Math.PI })) },
-            { id: 'ref', label: 'rated', color: GREY, dashed: true, points: [{ x: 0, y: v.rated_rpm }, { x: end, y: v.rated_rpm }] }]} />
+          series={cmp([{ id: 'w', label: compare.active ? `v${context.version}` : 'rotor', color: ORANGE, points: series.map((r) => ({ x: r.time_s, y: r.rotor_speed * 30 / Math.PI })) },
+            { id: 'ref', label: 'rated', color: GREY, dashed: true, points: [{ x: 0, y: v.rated_rpm }, { x: end, y: v.rated_rpm }] }],
+          'w', (o) => o.series.map((r) => ({ x: r.time_s, y: r.rotor_speed * 30 / Math.PI })))} />
         <LineChart title="Pitch" unit="°" xLabel="time s" xDomain={[0, end]} xTicks={ticks(0, end)}
-          series={[{ id: 'b', color: VIOLET, points: series.map((r) => ({ x: r.time_s, y: r.pitch })) }]} />
+          legend={compare.active} series={cmp([{ id: 'b', color: VIOLET, points: series.map((r) => ({ x: r.time_s, y: r.pitch })) }], 'b', (o) => o.series.map((r) => ({ x: r.time_s, y: r.pitch })))} />
         <LineChart title="Rotor power" unit="kW" xLabel="time s" xDomain={[0, end]} xTicks={ticks(0, end)}
-          series={[{ id: 'p', color: ORANGE, points: series.map((r) => ({ x: r.time_s, y: r.power / 1e3 })) }]} />
+          legend={compare.active} series={cmp([{ id: 'p', color: ORANGE, points: series.map((r) => ({ x: r.time_s, y: r.power / 1e3 })) }], 'p', (o) => o.series.map((r) => ({ x: r.time_s, y: r.power / 1e3 })))} />
         <LineChart title="Wind speed" unit="m/s" xLabel="time s" xDomain={[0, end]} xTicks={ticks(0, end)}
-          series={[{ id: 'v', color: CYAN, points: series.map((r) => ({ x: r.time_s, y: r.wind_speed })) }]} />
+          legend={compare.active} series={cmp([{ id: 'v', color: CYAN, points: series.map((r) => ({ x: r.time_s, y: r.wind_speed })) }], 'v', (o) => o.series.map((r) => ({ x: r.time_s, y: r.wind_speed })))} />
       </div>
     </> : <ReadyCard title="Ready to simulate the wind step" detail="A gust through rated wind: rotor speed, pitch and power in time, the overshoot, the settling and the pitch-loop margins."
       checks={[['Controller', 'kω² torque + pitch PI'], ['Rotor inertia', d.rotor_inertia_kg_m2 == null ? 'from the default blade layup' : 'given',
@@ -266,6 +282,8 @@ export default function WindWorkspace({ context, view = 'system', onOpenWorkflow
         <Metric label="Tip speed" value={formatValue(v.tip_speed_m_s, 3)} unit="m/s" sub={`${formatValue(v.rpm, 3)} rpm · λ ${formatValue(v.tip_speed_ratio, 2)}`} />
         <Metric label="Blade passing" value={formatValue(v.blade_passing_hz, 2)} unit="Hz" sub={`main source: ${(v.dominant_source || '—').replaceAll('_', ' ')}`} />
       </dl>
+      <CompareTable compare={compare} result={noise} version={context.version} runLabel="Compute noise of"
+        rows={[['Sound power', (r) => r.values.sound_power_dba, 'dBA', 3], ['At the IEC position', (r) => r.values.reference_level_dba, 'dBA', 3], ['Tip speed', (r) => r.values.tip_speed_m_s, 'm/s', 3]]} />
       <NoiseCharts angleLabel="from downwind °" angle={0}
         directivity={noise.around.map((r) => ({ angle_deg: r.angle_deg, overall_dba: r.overall_dba, broadband_dba: r.overall_dba, tonal_dba: -100 }))}
         spectrum={noise.spectrum} byDistance={noise.by_distance.map((r) => ({ distance_m: Math.max(r.distance_m, 2), overall_dba: r.overall_dba }))} />
@@ -308,7 +326,7 @@ export default function WindWorkspace({ context, view = 'system', onOpenWorkflow
   return <SheetLayout
     header={<SectionHeader title={titles[view]} context={context} kind={spec.kind} busy={busy || (view === 'dynamics' && !hawt)} dirty={dirty}
       onSave={() => save().catch((e) => setError(e.message))} onOptimise={onOpenWorkflow && hawt ? optimise : null}
-      runLabel={labels[run]} onRun={act} auto={autoMode} hasResult={view === 'dynamics' && !hawt ? undefined : Boolean(result)} />}
+      runLabel={labels[run]} onRun={act} auto={autoMode} hasResult={view === 'dynamics' && !hawt ? undefined : Boolean(result)} compare={view === 'dynamics' && !hawt ? null : compare} />}
     title={{ system: 'Site and turbine', power: 'Power', dynamics: 'Control', acoustics: 'Noise' }[view]} sections={sections} open={openId} onOpen={setSheetOpen}
     views={view === 'power' && power ? [['curve', 'Power curve'], ['energy', 'Energy']] : null} view={lens} onView={setLens}
     centre={<>{error && <Notice tone="err">{error}</Notice>}{centre}</>}
