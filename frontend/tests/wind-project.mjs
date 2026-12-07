@@ -56,6 +56,20 @@ try {
   await kp.blur();
   await page.getByText('before the last edit', { exact: true }).first().waitFor({ timeout: 120000 });
   await page.getByText(/^Preview with the inputs on screen/).waitFor();
+  // yaw: the IEC extreme direction change turns the wind, the PI yaw control follows it with the nacelle
+  await page.getByRole('button', { name: /^Yaw control/ }).click();
+  await page.getByRole('group', { name: 'Yaw strategy', exact: true }).getByRole('button', { name: 'PI', exact: true }).click();
+  await page.getByLabel('Yaw K_P', { exact: true }).waitFor();
+  await page.getByRole('button', { name: /^Reference winds/ }).click();
+  const edc = page.getByRole('checkbox', { name: 'Simulate IEC extreme direction change (EDC)', exact: true });
+  await edc.check();
+  await page.getByRole('columnheader', { name: /^Yaw error max/ }).waitFor({ timeout: 120000 });
+  await page.getByRole('table', { name: 'Results by reference wind' }).getByRole('button', { name: /^EDC / }).click();
+  await page.getByText('Wind direction and nacelle yaw', { exact: true }).waitFor();
+  await page.getByText('normal to the rotor', { exact: true }).first().waitFor();
+  await shot('wind-dynamics-yaw');
+  await edc.uncheck();
+  await page.getByRole('columnheader', { name: /^Yaw error max/ }).waitFor({ state: 'detached', timeout: 120000 });
   // LQR, its gain schedule and the matrices entry by entry
   await page.getByRole('button', { name: 'LQR', exact: true }).click();
   await page.getByRole('table', { name: 'LQR gain schedule' }).waitFor({ timeout: 120000 });

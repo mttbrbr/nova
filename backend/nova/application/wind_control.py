@@ -13,10 +13,25 @@ Controllers on the pitch, with the torque law below rated:
   rated and scheduled on the wind speed; weights by Bryson's rule (Q_ii = 1 / x_i,max², Bryson & Ho, Applied Optimal
   Control, 1975), or the matrices Q, R and the gains K given entry by entry.
 
-Reference winds: step, ramp and sine; the IEC 61400-1 ed. 3 extreme operating gust (EOG, eq. 16) and the speed rise of
-the extreme coherent gust with direction change (ECD, V + ½ V_cg (1 − cos(π t / T)), V_cg = 15 m/s, T = 10 s, the
-direction change not modelled); normal or extreme turbulence (NTM / ETM, Kaimal spectrum with the IEC coherence,
-``nova.physics.wind_field``); a table of times and speeds.
+Reference winds: step, ramp and sine; the IEC 61400-1 ed. 3 extreme operating gust (EOG, eq. 16), the extreme
+coherent gust with direction change (ECD, V + ½ V_cg (1 − cos(π t / T)), V_cg = 15 m/s, T = 10 s, with its direction
+change θ_cg = 720° / V (180° below 4 m/s) over the same rise, optional) and the extreme direction change (EDC,
+θ_e = ±4 arctan(σ₁ / (V (1 + 0.1 D / Λ₁))) over 6 s, ``nova.physics.wind_field``); a step of the wind direction; normal
+or extreme turbulence (NTM / ETM, Kaimal spectrum with the IEC coherence); a table of times, speeds and, optionally,
+directions.
+
+Yaw: the nacelle follows the wind direction with one of three strategies, simulated first on the wind's time grid (it
+does not depend on the rotor states):
+  off, the nacelle held where it starts;
+  deadband, the usual industrial logic: the yaw error is low-pass filtered twice (a slow first-order filter with the
+  averaging time, a fast one of 2 s); the nacelle starts yawing at the constant yaw rate when the slow-filtered error
+  exceeds the threshold and stops when the fast-filtered error falls below the stop error (the slow/fast filtered
+  yaw-error logic of the yaw-rate mode of NREL's ROSCO controller);
+  pi, a yaw-rate command K_P e + K_I ∫e on the 2 s-filtered error, saturated at the yaw rate (conditional integration).
+The rotor then sees the wind component normal to the disc, V cos γ with γ the yaw error: with the quasi-steady Cp(λ, β)
+the power below rated falls as cos³ γ. Measured and LES-fitted losses are milder, P ∝ cos^p γ with p about 1.8–3
+(p = 1.88 for the NREL 5-MW turbine in P. M. O. Gebraad et al., Wind Energy 19, 95–114, 2016); the skewed wake, the 1P
+loads and the yaw-drive dynamics are not modelled.
 """
 import json
 import math
@@ -30,20 +45,25 @@ WINDS = [
     {'id': 'step', 'kind': 'step', 'enabled': True, 'from_m_s': None, 'to_m_s': None, 'at_s': 10.0, 'duration_s': 60.0},
     {'id': 'eog', 'kind': 'eog', 'enabled': True, 'speed_m_s': None, 'at_s': 10.0, 'duration_s': 40.0},
     {'id': 'ecd', 'kind': 'coherent_gust', 'enabled': False, 'speed_m_s': None, 'at_s': 10.0, 'duration_s': 50.0},
+    {'id': 'edc', 'kind': 'edc', 'enabled': False, 'speed_m_s': None, 'sign': 1, 'at_s': 10.0, 'duration_s': 120.0},
     {'id': 'ntm', 'kind': 'turbulence', 'enabled': False, 'speed_m_s': None, 'model': 'NTM', 'duration_s': 300.0, 'seed': 1},
 ]
 # empty speed and integral maxima: 2 % and 1 % of the rated speed
 LQR = {'tuning': 'weights', 'goal_tuning': 0.5, 'speed_error_rpm': None, 'integral_rpm_s': None, 'pitch_deg': None,
        'pitch_command_deg': 2.0, 'design_winds_m_s': None, 'compare_baseline': True, 'advanced': {'Q': None, 'R': None, 'K': None}}
+YAW = {'strategy': 'deadband', 'rate_deg_s': 0.5, 'threshold_deg': 8.0, 'stop_deg': 1.0, 'averaging_s': 30.0,
+       'kp_per_s': 0.05, 'ki_per_s2': 0.002}
+YAW_STRATEGIES = ('off', 'deadband', 'pi')
+YAW_FAST_S = 2.0
 DYNAMICS = {'architecture': 'pi', 'gains': 'bandwidth', 'pitch_bandwidth_rad_s': 0.6, 'damping_ratio': 0.7,
             'kp_deg_per_rpm': None, 'ki_deg_per_rpm_s': None, 'design_wind_m_s': None, 'rotor_inertia_kg_m2': None,
             'pitch_actuator_s': 0.1, 'pitch_rate_deg_s': 8.0, 'pitch_min_deg': 0.0, 'pitch_max_deg': None,
-            'torque_gain_nms2': None, 'lqr': LQR, 'winds': WINDS,
+            'torque_gain_nms2': None, 'lqr': LQR, 'yaw': YAW, 'winds': WINDS,
             # the single wind step of earlier versions (read when the step case leaves its speeds empty)
             'wind_start_m_s': None, 'wind_end_m_s': None, 'step_time_s': 10.0, 'duration_s': 60.0}
-KINDS = ('step', 'ramp', 'sine', 'eog', 'coherent_gust', 'turbulence', 'table')
-LABELS = {'step': 'Step', 'ramp': 'Ramp', 'sine': 'Sine', 'eog': 'IEC extreme operating gust', 'coherent_gust': 'IEC coherent gust (speed)',
-          'turbulence': 'Turbulence', 'table': 'Wind table'}
+KINDS = ('step', 'ramp', 'sine', 'eog', 'coherent_gust', 'edc', 'direction_step', 'turbulence', 'table')
+LABELS = {'step': 'Step', 'ramp': 'Ramp', 'sine': 'Sine', 'eog': 'IEC extreme operating gust', 'coherent_gust': 'IEC coherent gust with direction change',
+          'edc': 'IEC extreme direction change', 'direction_step': 'Direction step', 'turbulence': 'Turbulence', 'table': 'Wind table'}
 DT = 0.02
 STATES = ['rotor speed [rad/s]', 'pitch [°]', '∫ rotor speed [rad]']
 MAX_CASES = 8
@@ -67,6 +87,7 @@ def settings(config):
     d = {**DYNAMICS, **(config.get('dynamics') or {})}
     d['lqr'] = {**LQR, **(d.get('lqr') or {})}
     d['lqr']['advanced'] = {**LQR['advanced'], **(d['lqr'].get('advanced') or {})}
+    d['yaw'] = {**YAW, **(d.get('yaw') or {})}
     return d
 
 
@@ -288,8 +309,23 @@ def _lqr(P, d):
 
 # ------------------------------------------------------------------ winds
 
+def _sign(case):
+    sign = case.get('sign', 1)
+    if sign not in (1, -1):
+        raise ControlServiceError('The direction change turns clockwise (1) or anticlockwise (−1)')
+    return float(sign)
+
+
 def _wind(P, case):
-    """(times, speeds) of a reference wind at 0.05 s, the time the event starts and ends, and a readable label."""
+    """(times, speeds, directions) of a reference wind at 0.05 s, the time the event starts and ends, and a readable label;
+    the directions [°] are None when the wind keeps its direction."""
+    t, v, start, end, label, direction = _speeds(P, case)
+    if direction is not None and not np.any(np.abs(direction - direction[0]) > 1e-9):
+        direction = None
+    return t, v, direction, start, end, label
+
+
+def _speeds(P, case):
     kind = case.get('kind')
     if kind not in KINDS:
         raise ControlServiceError(f'Wind kind must be one of {", ".join(KINDS)}')
@@ -301,29 +337,47 @@ def _wind(P, case):
         V0 = _num(case, 'from_m_s', 1.0, 40.0, 'Step from', round(0.85 * vr, 2))
         V1 = _num(case, 'to_m_s', 1.0, 40.0, 'Step to', round(min(1.35 * vr, P['cut_out']), 2))
         v = np.where(t >= at, V1, V0)
-        return t, v, at, at, f'Step {V0:.3g} → {V1:.3g} m/s'
+        return t, v, at, at, f'Step {V0:.3g} → {V1:.3g} m/s', None
     if kind == 'ramp':
         V0 = _num(case, 'from_m_s', 1.0, 40.0, 'Ramp from', round(0.6 * vr, 2))
         V1 = _num(case, 'to_m_s', 1.0, 40.0, 'Ramp to', round(min(1.6 * vr, P['cut_out']), 2))
         over = _num(case, 'over_s', 0.1, 900.0, 'Ramp time', 30.0)
         v = V0 + (V1 - V0) * np.clip((t - at) / over, 0.0, 1.0)
-        return t, v, at, at + over, f'Ramp {V0:.3g} → {V1:.3g} m/s in {over:g} s'
+        return t, v, at, at + over, f'Ramp {V0:.3g} → {V1:.3g} m/s in {over:g} s', None
     if kind == 'sine':
         V = _num(case, 'speed_m_s', 1.0, 40.0, 'Mean speed', round(1.3 * vr, 2))
         amplitude = _num(case, 'amplitude_m_s', 0.0, 20.0, 'Amplitude', 1.0)
         frequency = _num(case, 'frequency_hz', 1e-3, 5.0, 'Frequency', 0.1)
-        return t, V + amplitude * np.sin(2 * math.pi * frequency * t), 0.0, 0.0, f'Sine {V:.3g} ± {amplitude:.3g} m/s at {frequency:g} Hz'
+        return t, V + amplitude * np.sin(2 * math.pi * frequency * t), 0.0, 0.0, f'Sine {V:.3g} ± {amplitude:.3g} m/s at {frequency:g} Hz', None
     if kind == 'eog':
         V = _num(case, 'speed_m_s', 1.0, 40.0, 'Gust wind speed', round(min(vr + 2, P['cut_out']), 2))
         gust = [V + wind_field.eog(float(x), V, start_s=at, rotor_diameter_m=2 * P['radius'], hub_height_m=P['hub_height'],
                                    turbulence_class=P['turbulence_class'], reference_speed=P['reference_speed']) for x in t]
-        return t, np.asarray(gust), at, at + 10.5, f'EOG at {V:.3g} m/s'
+        return t, np.asarray(gust), at, at + 10.5, f'EOG at {V:.3g} m/s', None
     if kind == 'coherent_gust':
         V = _num(case, 'speed_m_s', 1.0, 40.0, 'Gust wind speed', round(max(vr - 2, 1.0), 2))
         rise = _num(case, 'amplitude_m_s', 0.0, 30.0, 'Gust amplitude', 15.0)
         T = _num(case, 'rise_s', 0.5, 60.0, 'Rise time', 10.0)
         v = V + 0.5 * rise * (1 - np.cos(math.pi * np.clip((t - at) / T, 0.0, 1.0)))
-        return t, v, at, at + T, f'Coherent gust {V:.3g} + {rise:.3g} m/s'
+        if case.get('with_direction', True) is False:
+            return t, v, at, at + T, f'Coherent gust {V:.3g} + {rise:.3g} m/s', None
+        turn = _sign(case) * wind_field.ecd_angle(V)
+        direction = wind_field.direction_transient(t, turn, start_s=at, duration_s=T)
+        return t, v, at, at + T, f'Coherent gust {V:.3g} + {rise:.3g} m/s, {turn:+.3g}°', direction
+    if kind == 'edc':
+        V = _num(case, 'speed_m_s', 1.0, 40.0, 'Wind speed', round(vr, 2))
+        try:
+            angle = wind_field.edc_angle(V, rotor_diameter_m=2 * P['radius'], hub_height_m=P['hub_height'], turbulence_class=P['turbulence_class'])
+        except wind_field.WindFieldError as exc:
+            raise ControlServiceError(str(exc)) from exc
+        turn = _sign(case) * angle
+        direction = wind_field.direction_transient(t, turn, start_s=at, duration_s=6.0)
+        return t, np.full_like(t, V), at, at + 6.0, f'EDC {turn:+.3g}° at {V:.3g} m/s', direction
+    if kind == 'direction_step':
+        V = _num(case, 'speed_m_s', 1.0, 40.0, 'Wind speed', round(0.9 * vr, 2))
+        turn = _num(case, 'change_deg', -180.0, 180.0, 'Direction change', 30.0)
+        direction = np.where(t >= at, turn, 0.0)
+        return t, np.full_like(t, V), at, at, f'Direction step {turn:+.3g}° at {V:.3g} m/s', direction
     if kind == 'turbulence':
         V = _num(case, 'speed_m_s', 1.0, 40.0, 'Mean wind speed', round(min(vr + 3, P['cut_out'] - 1), 2))
         model = case.get('model') or 'NTM'
@@ -339,7 +393,7 @@ def _wind(P, case):
             raise ControlServiceError(f'Turbulence: {exc}') from exc
         coarse = np.arange(0.0, duration + 1e-9, 0.1)
         averaged = np.array([fld.rotor_average(float(x), P['radius'], rings=2, spokes=6) for x in coarse])
-        return t, np.interp(t, coarse, averaged), 0.0, 0.0, f'Turbulence {model} {P["turbulence_class"]} at {V:.3g} m/s, seed {seed}'
+        return t, np.interp(t, coarse, averaged), 0.0, 0.0, f'Turbulence {model} {P["turbulence_class"]} at {V:.3g} m/s, seed {seed}', None
     times, speeds = case.get('times') or [], case.get('values') or []
     try:
         times, speeds = np.asarray(times, float), np.asarray(speeds, float)
@@ -348,7 +402,95 @@ def _wind(P, case):
     if len(times) < 2 or len(times) != len(speeds) or np.any(np.diff(times) <= 0) or np.any(speeds <= 0):
         raise ControlServiceError('The wind table needs increasing times and positive speeds, as many of each')
     t = np.arange(float(times[0]), min(float(times[-1]), float(times[0]) + 900.0) + 1e-9, 0.05) - float(times[0])
-    return t, np.interp(t + float(times[0]), times, speeds), 0.0, 0.0, case.get('label') or 'Wind table'
+    direction = None
+    if case.get('directions') is not None:
+        try:
+            directions = np.asarray(case['directions'], float)
+        except (TypeError, ValueError) as exc:
+            raise ControlServiceError('The wind directions need numbers') from exc
+        if directions.shape != times.shape or not np.all(np.isfinite(directions)):
+            raise ControlServiceError('The wind table needs as many directions as times')
+        direction = np.interp(t + float(times[0]), times, directions)
+    return t, np.interp(t + float(times[0]), times, speeds), 0.0, 0.0, case.get('label') or 'Wind table', direction
+
+
+# ------------------------------------------------------------------ yaw
+
+def _wrap(angle):
+    return (np.asarray(angle, float) + 180.0) % 360.0 - 180.0
+
+
+def yaw_settings(d):
+    y = d['yaw']
+    strategy = y.get('strategy') or 'deadband'
+    if strategy not in YAW_STRATEGIES:
+        raise ControlServiceError(f'Yaw strategy must be one of {", ".join(YAW_STRATEGIES)}')
+    threshold = _num(y, 'threshold_deg', 0.0, 90.0, 'Yaw threshold', YAW['threshold_deg'])
+    return {'strategy': strategy, 'rate': _num(y, 'rate_deg_s', 0.01, 10.0, 'Yaw rate', YAW['rate_deg_s']), 'threshold': threshold,
+            'stop': _num(y, 'stop_deg', 0.0, threshold, 'Yaw stop error (at most the threshold)', min(YAW['stop_deg'], threshold)),
+            'averaging': _num(y, 'averaging_s', 0.5, 600.0, 'Yaw averaging time', YAW['averaging_s']),
+            'kp': _num(y, 'kp_per_s', 0.0, 10.0, 'Yaw K_P', YAW['kp_per_s']), 'ki': _num(y, 'ki_per_s2', 0.0, 10.0, 'Yaw K_I', YAW['ki_per_s2'])}
+
+
+def yaw(Y, t, direction):
+    """Nacelle yaw [°] following the wind direction [°] on the time grid t, and the number of yaw starts."""
+    dt = float(t[1] - t[0]) if len(t) > 1 else 0.05
+    slow, fast = 1 - math.exp(-dt / Y['averaging']), 1 - math.exp(-dt / YAW_FAST_S)
+    nacelle = np.empty(len(direction))
+    psi = float(direction[0])
+    e_slow = e_fast = integral = 0.0
+    moving, sense, starts = False, 0.0, 0
+    for i, theta in enumerate(direction):
+        nacelle[i] = psi
+        e = float(_wrap(theta - psi))
+        e_slow += slow * (e - e_slow)
+        e_fast += fast * (e - e_fast)
+        rate = 0.0
+        if Y['strategy'] == 'deadband':
+            if not moving and abs(e_slow) > Y['threshold']:
+                moving, sense, starts = True, math.copysign(1.0, e_slow), starts + 1
+            elif moving and sense * e_fast < Y['stop']:
+                moving, e_slow = False, e_fast  # the averaged error starts again from the aligned nacelle
+            rate = sense * Y['rate'] if moving else 0.0
+        elif Y['strategy'] == 'pi':
+            command = Y['kp'] * e_fast + Y['ki'] * integral
+            rate = min(max(command, -Y['rate']), Y['rate'])
+            if rate == command or e_fast * command < 0:  # conditional integration: no wind-up at the rate limit
+                integral += e_fast * dt
+            now = abs(rate) > 0.1 * Y['rate']
+            starts += int(now and not moving)
+            moving = now
+        psi += rate * dt
+    return nacelle, starts
+
+
+def _yaw_metrics(Y, t, direction, nacelle, starts, end):
+    error = np.abs(_wrap(direction - nacelle))
+    outside = np.where((t >= end) & (error > Y['threshold']))[0]
+    settled = None if outside.size and outside[-1] == len(t) - 1 else float(t[outside[-1]] - end) if outside.size else 0.0
+    return {'yaw_error_max_deg': float(error.max()), 'yaw_error_mean_abs_deg': float(error.mean()),
+            'yaw_error_final_deg': float(error[-1]), 'yaw_travel_deg': float(np.abs(np.diff(nacelle)).sum()), 'yaw_starts': int(starts),
+            'yaw_settling_s': settled, 'energy_loss_pct': None}
+
+
+def _yaw_note(Y):
+    if Y['strategy'] == 'off':
+        return 'Yaw: none, the nacelle held where it starts.'
+    if Y['strategy'] == 'deadband':
+        return (f'Yaw: at {Y["rate"]:g} °/s when the yaw error averaged over {Y["averaging"]:g} s exceeds {Y["threshold"]:g}°, '
+                f'stopping when the {YAW_FAST_S:g} s-filtered error falls below {Y["stop"]:g}° (the slow/fast filtered yaw-error '
+                "logic of the yaw-rate mode of NREL's ROSCO controller).")
+    return (f'Yaw: rate K_P e + K_I ∫e on the {YAW_FAST_S:g} s-filtered yaw error, K_P {Y["kp"]:g} 1/s, K_I {Y["ki"]:g} 1/s², '
+            f'saturated at {Y["rate"]:g} °/s.')
+
+
+def _with_yaw(t, s, times, speeds, direction, nacelle):
+    """The recorded signals with the yaw on the simulation's time grid; wind_speed the free wind, wind_normal what the rotor saw."""
+    if direction is None:
+        return s
+    seen = {'wind_direction': np.interp(t, times, direction), 'nacelle_yaw': np.interp(t, times, nacelle)}
+    return {**s, **seen, 'yaw_error': _wrap(seen['wind_direction'] - seen['nacelle_yaw']), 'wind_normal': s['wind_speed'],
+            'wind_speed': np.interp(t, times, speeds)}
 
 
 # ------------------------------------------------------------------ simulation
@@ -412,7 +554,8 @@ def _metrics(P, t, s, start, end, kind, rate, limits):
 
 def _series(t, s):
     stride = max(1, len(t) // 600)
-    keys = ('wind_speed', 'rotor_speed', 'pitch', 'pitch_command', 'power', 'gen_torque', 'thrust')
+    keys = ('wind_speed', 'wind_normal', 'wind_direction', 'nacelle_yaw', 'yaw_error', 'rotor_speed', 'pitch', 'pitch_command', 'power',
+            'gen_torque', 'thrust')
     return [{'time_s': float(t[i]), **{k: float(s[k][i]) for k in keys if k in s}} for i in range(0, len(t), stride)]
 
 
@@ -462,15 +605,29 @@ def dynamics(spec, config, cancelled=None, design_only=False):
     if len(cases) > MAX_CASES:
         raise ControlServiceError(f'At most {MAX_CASES} reference winds at once')
     baseline = architecture == 'lqr' and d['lqr'].get('compare_baseline')
-    out = []
+    Y = yaw_settings(d)
+    out, yawed = [], False
     for case in cases:
-        times, speeds, start, end, label = _wind(P, case)
-        t, s, rate, limits = _simulate(P, d, times, speeds, controller, cancelled)
-        entry = {'id': str(case['id']), 'kind': case['kind'], 'label': label, 'values': _metrics(P, t, s, start, end, case['kind'], rate, limits),
-                 'series': _series(t, s), 'event_s': start}
+        times, speeds, direction, start, end, label = _wind(P, case)
+        nacelle, yaw_values, effective = None, {}, speeds
+        if direction is not None:
+            yawed = True
+            nacelle, starts = yaw(Y, times, direction)
+            # the rotor sees the wind component normal to the disc
+            effective = speeds * np.maximum(np.cos(np.radians(_wrap(direction - nacelle))), 0.0)
+            yaw_values = _yaw_metrics(Y, times, direction, nacelle, starts, end)
+        t, s, rate, limits = _simulate(P, d, times, effective, controller, cancelled)
+        if direction is not None:
+            ta, sa, _, _ = _simulate(P, d, times, speeds, controller, cancelled)
+            aligned = float(np.trapezoid(sa['power'], ta))
+            yaw_values['energy_loss_pct'] = (aligned - float(np.trapezoid(s['power'], t))) / aligned * 100 if aligned > 0 else None
+        entry = {'id': str(case['id']), 'kind': case['kind'], 'label': label,
+                 'values': {**_metrics(P, t, s, start, end, case['kind'], rate, limits), **yaw_values},
+                 'series': _series(t, _with_yaw(t, s, times, speeds, direction, nacelle)), 'event_s': start}
         if baseline:
-            tb, sb, _, _ = _simulate(P, d, times, speeds, {'kind': 'pi', 'kp': pi['kp'], 'ki': pi['ki']}, cancelled)
-            entry['baseline'] = {'values': _metrics(P, tb, sb, start, end, case['kind'], rate, limits), 'series': _series(tb, sb)}
+            tb, sb, _, _ = _simulate(P, d, times, effective, {'kind': 'pi', 'kp': pi['kp'], 'ki': pi['ki']}, cancelled)
+            entry['baseline'] = {'values': _metrics(P, tb, sb, start, end, case['kind'], rate, limits),
+                                 'series': _series(tb, _with_yaw(tb, sb, times, speeds, direction, nacelle))}
         out.append(entry)
     first = out[0]
     step = next((c for c in out if c['kind'] == 'step'), None)
@@ -502,8 +659,14 @@ def dynamics(spec, config, cancelled=None, design_only=False):
              f'{P["rated_torque"]:.4g} N·m; first-order pitch actuator {d.get("pitch_actuator_s") or 0:g} s, '
              f'rate limit {d.get("pitch_rate_deg_s") or 8:g} °/s.',
              'Rigid rotor and drivetrain on the low-speed shaft, quasi-steady aerodynamics, uniform wind over the rotor (rotor average '
-             'for turbulence); tower motion, blade flexibility, direction changes and shear need the aeroelastic turbine of the Workflow.',
+             'for turbulence); tower motion, blade flexibility, the skewed wake of a yawed rotor and shear need the aeroelastic turbine '
+             'of the Workflow.',
              *P['notes']]
+    if yawed:
+        notes += [_yaw_note(Y), 'With a yaw error γ the rotor sees the wind component normal to the disc, V cos γ (power below rated '
+                  '∝ cos³ γ); measured and LES-fitted losses are milder, about cos^1.8–3 γ (1.88 in Gebraad et al., Wind Energy 19, '
+                  '2016). The energy loss is against the same wind with the nacelle aligned.']
+    result['yaw'] = {'strategy': Y['strategy']}
     margin = loop_used.get('phase_margin_deg')
     if margin is not None and margin < 45:
         notes.append(f'Phase margin {margin:.0f}° below 45°: lower the gains (or, for the PI, the bandwidth) or raise the damping')

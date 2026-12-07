@@ -21,7 +21,10 @@ component with its own length scale): Coh = exp(−12 √((f r / U_hub)² + (0.1
 wind model (EWM, σ₁ = 0.11 V_hub, for parked and idling cases), or from a given turbulence intensity. Stability scales σ₁ by (1 − 16 z/L)^{1/3} when unstable and by (1 + 5 z/L)^{−1/2} when
 stable, bounded to [0.6, 1.6] (an engineering approximation in the spirit of Panofsky–Dutton, not a fitted model).
 
-Deterministic events (IEC 61400-1 ed. 3): extreme operating gust (EOG) on the hub-height speed.
+Deterministic events (IEC 61400-1 ed. 3): extreme operating gust (EOG) on the hub-height speed; the extreme direction
+change (EDC, θ_e = ±4 arctan(σ₁ / (V_hub (1 + 0.1 D / Λ₁))), at most 180°, over T = 6 s) and the direction change of the
+extreme coherent gust (ECD, θ_cg = 180° below 4 m/s, else 720° / V_hub, over the gust rise time), both with the
+transient θ(t) = ½ θ (1 − cos(π t / T)).
 
 Taylor's frozen-turbulence hypothesis advects the field with U_hub; a point upstream at distance d sees at
 time t the field the rotor sees at t + d / U_hub (used by the LiDAR element).
@@ -98,6 +101,24 @@ def eog(t, hub_speed, *, start_s, rotor_diameter_m, hub_height_m, turbulence_cla
     gust = min(1.35 * (ve1 - hub_speed), 3.3 * s1 / (1 + 0.1 * rotor_diameter_m / lam))
     tau = t - start_s
     return -0.37 * gust * math.sin(3 * math.pi * tau / T) * (1 - math.cos(2 * math.pi * tau / T))
+
+
+def edc_angle(hub_speed, *, rotor_diameter_m, hub_height_m, turbulence_class='B', sigma=None):
+    """Magnitude of the IEC extreme direction change θ_e [°] (ed. 3), σ₁ of the normal turbulence model, Λ₁ = 0.7 min(z_hub, 60 m)."""
+    lam = 0.7 * min(hub_height_m, 60.0)
+    s1 = sigma if sigma is not None else iec_sigma(hub_speed, turbulence_class)
+    return min(4 * math.degrees(math.atan(s1 / (hub_speed * (1 + 0.1 * rotor_diameter_m / lam)))), 180.0)
+
+
+def ecd_angle(hub_speed):
+    """Direction change θ_cg [°] of the IEC extreme coherent gust with direction change (ed. 3)."""
+    return 180.0 if hub_speed < 4.0 else 720.0 / hub_speed
+
+
+def direction_transient(t, angle_deg, *, start_s, duration_s):
+    """IEC direction transient θ(t) = ½ θ (1 − cos(π (t − start) / T)), held at θ after the transient (t may be an array)."""
+    tau = np.clip((np.asarray(t, float) - start_s) / duration_s, 0.0, 1.0)
+    return 0.5 * angle_deg * (1 - np.cos(math.pi * tau))
 
 
 def _settings(config):

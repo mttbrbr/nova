@@ -8,7 +8,8 @@ import { NumberInput, configKey } from './sectionKit.jsx';
 import { CompareTable, withCompare } from './compareKit.jsx';
 
 // Dynamics of a wind turbine (HAWT): the pitch controller (PI by hand or from the bandwidth, LQR from weights or with
-// Q, R and K given entry by entry) and its response to a list of reference winds. The controller design (gains,
+// Q, R and K given entry by entry), the yaw control (off, deadband or PI, for the winds that turn) and the response to a
+// list of reference winds. The controller design (gains,
 // margins, poles) follows every change at once; with "Re-run as I tune" the ticked winds are simulated again and the
 // previous response stays dashed, so the effect of a change is seen directly.
 
@@ -21,9 +22,12 @@ const RPM = 30 / Math.PI;
 const ticks = (lo, hi) => [lo, (lo + hi) / 2, hi];
 const LIVE_KEY = 'nova.windDynamics.live';
 
-export const WIND_KINDS = [['step', 'Step'], ['eog', 'IEC extreme operating gust (EOG)'], ['coherent_gust', 'IEC coherent gust, speed rise (ECD)'],
-  ['turbulence', 'Turbulence (IEC NTM / ETM)'], ['ramp', 'Ramp'], ['sine', 'Sine'], ['table', 'Wind table (pasted)']];
-const DURATION = { step: 60, eog: 40, coherent_gust: 50, turbulence: 300, ramp: 60, sine: 60, table: null };
+export const WIND_KINDS = [['step', 'Step'], ['eog', 'IEC extreme operating gust (EOG)'], ['coherent_gust', 'IEC coherent gust with direction change (ECD)'],
+  ['edc', 'IEC extreme direction change (EDC)'], ['direction_step', 'Direction step'], ['turbulence', 'Turbulence (IEC NTM / ETM)'], ['ramp', 'Ramp'],
+  ['sine', 'Sine'], ['table', 'Wind table (pasted)']];
+const DURATION = { step: 60, eog: 40, coherent_gust: 50, edc: 120, direction_step: 120, turbulence: 300, ramp: 60, sine: 60, table: null };
+const TURN = [[1, 'Clockwise'], [-1, 'Anticlockwise']];
+const turn = (w) => (w.sign === -1 ? '−' : '+');
 const field = 'h-8 w-full min-w-0 rounded-md border border-nv-edge bg-nv-chrome px-2 font-mono text-[12.5px] text-nv-ink focus:border-nv-accent focus:outline-none';
 
 const auto = (value, empty) => (value == null ? empty : formatValue(value, 3));
@@ -33,9 +37,12 @@ export function windSummary(w) {
     case 'ramp': return `${auto(w.from_m_s, '0.6 × rated')} → ${auto(w.to_m_s, '1.6 × rated')} m/s in ${formatValue(w.over_s ?? 30, 3)} s`;
     case 'sine': return `${auto(w.speed_m_s, '1.3 × rated')} ± ${formatValue(w.amplitude_m_s ?? 1, 3)} m/s, ${formatValue(w.frequency_hz ?? 0.1, 3)} Hz`;
     case 'eog': return `at ${w.speed_m_s == null ? 'rated + 2' : formatValue(w.speed_m_s, 3)} m/s`;
-    case 'coherent_gust': return `${w.speed_m_s == null ? 'rated − 2' : formatValue(w.speed_m_s, 3)} + ${formatValue(w.amplitude_m_s ?? 15, 3)} m/s in ${formatValue(w.rise_s ?? 10, 3)} s`;
+    case 'coherent_gust': return `${w.speed_m_s == null ? 'rated − 2' : formatValue(w.speed_m_s, 3)} + ${formatValue(w.amplitude_m_s ?? 15, 3)} m/s in ${formatValue(w.rise_s ?? 10, 3)} s`
+      + (w.with_direction === false ? '' : `, turns ${turn(w)}720°/V`);
+    case 'edc': return `${turn(w)}θe at ${w.speed_m_s == null ? 'rated' : formatValue(w.speed_m_s, 3)} m/s, ${formatValue(w.at_s ?? 10, 3)} s`;
+    case 'direction_step': return `${formatValue(w.change_deg ?? 30, 3)}° at ${w.speed_m_s == null ? '0.9 × rated' : formatValue(w.speed_m_s, 3)} m/s, ${formatValue(w.at_s ?? 10, 3)} s`;
     case 'turbulence': return `${w.model || 'NTM'} at ${w.speed_m_s == null ? 'rated + 3' : formatValue(w.speed_m_s, 3)} m/s · ${formatValue(w.duration_s ?? 300, 3)} s · seed ${w.seed ?? 1}`;
-    case 'table': return `${(w.times || []).length} points`;
+    case 'table': return `${(w.times || []).length} points${w.directions ? ' with directions' : ''}`;
     default: return w.kind;
   }
 }
@@ -153,16 +160,21 @@ function MatrixEditor({ name, value, manual, symmetric, labels, onChange }) {
 
 function WindEditor({ wind: w, onChange }) {
   const set = (key, value) => onChange({ ...w, [key]: value });
-  const tableText = (w.times || []).map((t, i) => `${t} ${w.values?.[i] ?? ''}`).join('\n');
+  const tableText = (w.times || []).map((t, i) => `${t} ${w.values?.[i] ?? ''}${w.directions ? ` ${w.directions[i] ?? ''}` : ''}`).join('\n');
   const [text, setText] = useState(tableText);
+  const turns = w.kind === 'edc' || (w.kind === 'coherent_gust' && w.with_direction !== false);
   return <div className="flex flex-col gap-2 border-t border-nv-line px-2.5 pb-3 pt-2.5">
     {(w.kind === 'step' || w.kind === 'ramp') && <>
       <NumberInput label="From" unit="m/s" value={w.from_m_s ?? null} onChange={(x) => set('from_m_s', x)} placeholder={w.kind === 'step' ? '0.85 × rated' : '0.6 × rated'} />
       <NumberInput label="To" unit="m/s" value={w.to_m_s ?? null} onChange={(x) => set('to_m_s', x)} placeholder={w.kind === 'step' ? '1.35 × rated' : '1.6 × rated'} />
       {w.kind === 'ramp' && <NumberInput label="Over" unit="s" value={w.over_s ?? 30} onChange={(x) => set('over_s', x)} />}
     </>}
-    {['sine', 'eog', 'coherent_gust', 'turbulence'].includes(w.kind) && <NumberInput label="Mean wind" unit="m/s" value={w.speed_m_s ?? null}
-      onChange={(x) => set('speed_m_s', x)} placeholder={{ sine: '1.3 × rated', eog: 'rated + 2', coherent_gust: 'rated − 2', turbulence: 'rated + 3' }[w.kind]} />}
+    {['sine', 'eog', 'coherent_gust', 'edc', 'direction_step', 'turbulence'].includes(w.kind) && <NumberInput label="Mean wind" unit="m/s" value={w.speed_m_s ?? null}
+      onChange={(x) => set('speed_m_s', x)} placeholder={{ sine: '1.3 × rated', eog: 'rated + 2', coherent_gust: 'rated − 2', edc: 'rated', direction_step: '0.9 × rated', turbulence: 'rated + 3' }[w.kind]} />}
+    {w.kind === 'coherent_gust' && <label className="flex items-center gap-2 text-[12.5px] text-nv-ink"><input type="checkbox" className="accent-nv-accent"
+      checked={w.with_direction !== false} onChange={(e) => set('with_direction', e.target.checked)} />With its direction change (720°/V)</label>}
+    {turns && <Segmented label="Turn" value={w.sign === -1 ? -1 : 1} onChange={(x) => set('sign', x)} options={TURN} size="sm" />}
+    {w.kind === 'direction_step' && <NumberInput label="Direction change" unit="°" value={w.change_deg ?? 30} onChange={(x) => set('change_deg', x)} />}
     {w.kind === 'sine' && <>
       <NumberInput label="Amplitude" unit="m/s" value={w.amplitude_m_s ?? 1} onChange={(x) => set('amplitude_m_s', x)} />
       <NumberInput label="Frequency" unit="Hz" value={w.frequency_hz ?? 0.1} onChange={(x) => set('frequency_hz', x)} />
@@ -175,17 +187,19 @@ function WindEditor({ wind: w, onChange }) {
       <Segmented label="Turbulence model" value={w.model || 'NTM'} onChange={(x) => set('model', x)} options={[['NTM', 'Normal (NTM)'], ['ETM', 'Extreme (ETM)']]} size="sm" />
       <NumberInput label="Seed" unit="" value={w.seed ?? 1} onChange={(x) => set('seed', x == null ? 1 : Math.round(x))} />
     </>}
-    {['step', 'ramp', 'eog', 'coherent_gust'].includes(w.kind) && <NumberInput label="Starts at" unit="s" value={w.at_s ?? 10} onChange={(x) => set('at_s', x)} />}
+    {['step', 'ramp', 'eog', 'coherent_gust', 'edc', 'direction_step'].includes(w.kind) && <NumberInput label="Starts at" unit="s" value={w.at_s ?? 10} onChange={(x) => set('at_s', x)} />}
     {w.kind !== 'table' && <NumberInput label="Duration" unit="s" value={w.duration_s ?? DURATION[w.kind]} onChange={(x) => set('duration_s', x)} />}
-    {w.kind === 'table' && <label className="flex flex-col gap-1 text-[12.5px] text-nv-muted">Time [s] and speed [m/s], one pair per line
-      <textarea aria-label="Wind table" rows={6} value={text} onChange={(e) => setText(e.target.value)} placeholder={'0 9\n10 13\n20 12'}
+    {w.kind === 'table' && <label className="flex flex-col gap-1 text-[12.5px] text-nv-muted">Time [s], speed [m/s] and, if it turns, direction [°], one row per line
+      <textarea aria-label="Wind table" rows={6} value={text} onChange={(e) => setText(e.target.value)} placeholder={'0 9\n10 13 0\n20 12 20'}
         onBlur={() => {
           const rows = text.split(/\n+/).map((l) => l.trim().split(/[\s,;\t]+/).map(Number)).filter((r) => r.length >= 2 && r.every(Number.isFinite));
-          onChange({ ...w, times: rows.map((r) => r[0]), values: rows.map((r) => r[1]) });
+          const directions = rows.length && rows.every((r) => r.length >= 3) ? rows.map((r) => r[2]) : null;
+          onChange({ ...w, times: rows.map((r) => r[0]), values: rows.map((r) => r[1]), directions });
         }} className="min-h-[96px] rounded-md border border-nv-edge bg-nv-chrome p-2 font-mono text-[12px] text-nv-ink focus:border-nv-accent focus:outline-none" /></label>}
-    {(w.kind === 'eog' || w.kind === 'coherent_gust') && <p className="m-0 text-[11.5px] text-nv-muted">
-      {w.kind === 'eog' ? 'IEC 61400-1 ed. 3, eq. 16, with the turbine class and turbulence category of the site (System).'
-        : 'The speed rise of the IEC ECD; its direction change needs the aeroelastic turbine (Workflow).'}</p>}
+    {['eog', 'coherent_gust', 'edc'].includes(w.kind) && <p className="m-0 text-[11.5px] text-nv-muted">
+      {{ eog: 'IEC 61400-1 ed. 3, eq. 16, with the turbine class and turbulence category of the site (System).',
+        coherent_gust: 'IEC 61400-1 ed. 3 ECD: the speed rises by 15 m/s and the direction turns by 720°/V (180° below 4 m/s), both over the rise time.',
+        edc: 'IEC 61400-1 ed. 3 EDC: θe = 4 arctan(σ₁ / (V (1 + 0.1 D/Λ₁))) over 6 s, with the turbulence category of the site (System).' }[w.kind]}</p>}
   </div>;
 }
 
@@ -216,8 +230,18 @@ function WindList({ winds, onChange }) {
       className="nv-ease inline-flex h-8 items-center gap-1.5 self-start rounded-md border border-nv-edge px-2.5 text-[12.5px] text-nv-ink hover:bg-nv-hover"><Plus size={13} aria-hidden="true" />Add wind</button>}>
       {(close) => <div className="flex flex-col p-1">{WIND_KINDS.map(([kind, label]) => <MenuItem key={kind} onClick={() => { add(kind); close(); }}>{label}</MenuItem>)}</div>}
     </Popover>
-    <p className="m-0 text-[11.5px] text-nv-muted">Direction changes (EDC, ECD direction), extreme shear (EWS) and tower or blade motion need the aeroelastic turbine of the Workflow.</p>
+    <p className="m-0 text-[11.5px] text-nv-muted">Winds that turn (EDC, ECD, direction step, a table with directions) move the nacelle through the yaw control.
+      Extreme shear (EWS), the skewed wake and tower or blade motion need the aeroelastic turbine of the Workflow.</p>
   </div>;
+}
+
+function yawSummary(yaw) {
+  const rate = formatValue(yaw.rate_deg_s ?? 0.5, 3);
+  switch (yaw.strategy || 'deadband') {
+    case 'off': return 'off · nacelle fixed';
+    case 'pi': return `PI · up to ${rate} °/s`;
+    default: return `deadband · ${formatValue(yaw.threshold_deg ?? 8, 3)}° over ${formatValue(yaw.averaging_s ?? 30, 3)} s · ${rate} °/s`;
+  }
 }
 
 // The sheet sections of the Dynamics view
@@ -237,6 +261,9 @@ export function dynamicsSections({ d, setDynamics, design }) {
   const setK = (wind, K) => setAdvanced('K', K == null ? manualK.filter((e) => Math.abs(e.wind_m_s - wind) > 1e-6)
     : [...manualK.filter((e) => Math.abs(e.wind_m_s - wind) > 1e-6), { wind_m_s: wind, K }]);
   const anyManual = advanced.Q != null || advanced.R != null || manualK.length > 0;
+  const yaw = d.yaw || {};
+  const yawStrategy = yaw.strategy || 'deadband';
+  const setYaw = (key, value) => set('yaw', { ...yaw, [key]: value });
   return [
     { id: 'controller', label: 'Controller', summary: isLqr ? `LQR · ${lqr.tuning === 'goal' ? 'one knob' : 'weights'}${anyManual ? ' · matrices by hand' : ''}`
       : `pitch PI · ${manualGains ? 'gains by hand' : 'from the bandwidth'}`, content: <>
@@ -307,6 +334,24 @@ export function dynamicsSections({ d, setDynamics, design }) {
     </> }] : []),
     { id: 'winds', label: 'Reference winds', summary: `${ticked} of ${winds.length} to simulate`, tone: ticked ? 'ok' : 'warn', content:
       <WindList winds={winds} onChange={(next) => set('winds', next)} /> },
+    { id: 'yaw', label: 'Yaw control', summary: yawSummary(yaw), content: <>
+      <Segmented label="Yaw strategy" value={yawStrategy} onChange={(x) => setYaw('strategy', x)} options={[['off', 'Off'], ['deadband', 'Deadband'], ['pi', 'PI']]} />
+      {yawStrategy !== 'off' && <NumberInput label="Yaw rate" unit="°/s" value={yaw.rate_deg_s ?? 0.5} onChange={(x) => setYaw('rate_deg_s', x)} />}
+      {yawStrategy === 'deadband' && <>
+        <NumberInput label="Start above" unit="°" value={yaw.threshold_deg ?? 8} onChange={(x) => setYaw('threshold_deg', x)} />
+        <NumberInput label="Averaged over" unit="s" value={yaw.averaging_s ?? 30} onChange={(x) => setYaw('averaging_s', x)} />
+        <NumberInput label="Stop below" unit="°" value={yaw.stop_deg ?? 1} onChange={(x) => setYaw('stop_deg', x)} />
+      </>}
+      {yawStrategy === 'pi' && <>
+        <NumberInput label="Yaw K_P" unit="1/s" value={yaw.kp_per_s ?? 0.05} onChange={(x) => setYaw('kp_per_s', x)} />
+        <NumberInput label="Yaw K_I" unit="1/s²" value={yaw.ki_per_s2 ?? 0.002} onChange={(x) => setYaw('ki_per_s2', x)} />
+      </>}
+      <p className="m-0 text-xs text-nv-muted">{{
+        off: 'The nacelle stays where it starts: the rotor keeps the misalignment of every turn of the wind.',
+        deadband: 'Yaws at the set rate once the averaged yaw error exceeds the start error, and stops when the error (filtered over 2 s) falls below the stop error, as industrial yaw controllers do.',
+        pi: 'The yaw rate follows K_P e + K_I ∫e on the yaw error filtered over 2 s, capped at the yaw rate: it tracks closer but yaws more.' }[yawStrategy]}
+        {' '}The rotor sees the wind normal to it, V cos γ.</p>
+    </> },
     { id: 'plant', label: 'Plant and actuator', summary: `rigid drivetrain · pitch ${formatValue(d.pitch_actuator_s ?? 0.1, 2)} s, ${formatValue(d.pitch_rate_deg_s ?? 8, 3)} °/s`, content: <>
       <NumberInput label="Rotor inertia" unit="kg·m²" value={d.rotor_inertia_kg_m2 ?? null} onChange={(x) => set('rotor_inertia_kg_m2', x)}
         placeholder={design?.plant ? `${formatValue(design.plant.rotor_inertia_kg_m2, 4)} (layup)` : 'from the structure'} />
@@ -329,12 +374,16 @@ export function dynamicsSections({ d, setDynamics, design }) {
 
 const COLUMNS = [['Speed error max', 'speed_error_max_pct', '%'], ['Overshoot', 'overshoot_pct', '%'], ['Settling', 'settling_s', 's'],
   ['Peak power', 'peak_power_pct', '% rated'], ['Pitch rate max', 'pitch_rate_max_deg_s', '°/s'], ['Speed σ', 'speed_std_pct', '%']];
+// shown only when a wind turns, to keep the table light
+const YAW_COLUMNS = [['Yaw error max', 'yaw_error_max_deg', '°'], ['Energy loss', 'energy_loss_pct', '%']];
+const hasYaw = (c) => c?.values?.yaw_error_max_deg != null;
 
 function ResultsTable({ cases, previous, selected, onSelect, baseline }) {
+  const columns = cases.some(hasYaw) ? [...COLUMNS, ...YAW_COLUMNS] : COLUMNS;
   return <div className="shrink-0 overflow-x-auto rounded-lg border border-nv-line">
     <table aria-label="Results by reference wind" className="w-full min-w-[640px] border-collapse text-[12.5px]">
       <thead><tr className="text-right text-xs text-nv-muted"><th scope="col" className="px-3 py-2 text-left font-medium">Wind</th>
-        {COLUMNS.map(([label, , unit]) => <th key={label} scope="col" className="px-3 py-2 font-medium">{label} <span className="font-normal">[{unit}]</span></th>)}</tr></thead>
+        {columns.map(([label, , unit]) => <th key={label} scope="col" className="px-3 py-2 font-medium">{label} <span className="font-normal">[{unit}]</span></th>)}</tr></thead>
       <tbody>{cases.map((c) => {
         const before = previous?.find((p) => p.id === c.id);
         const on = c.id === selected;
@@ -342,7 +391,7 @@ function ResultsTable({ cases, previous, selected, onSelect, baseline }) {
           className={`nv-ease cursor-pointer border-t border-nv-line ${on ? 'bg-nv-accent/10' : 'hover:bg-nv-hover'}`}>
           <th scope="row" className="px-3 py-2 text-left font-normal"><button type="button" onClick={(e) => { e.stopPropagation(); onSelect(c.id); }}
             className={`text-left ${on ? 'font-medium text-nv-ink-strong' : 'text-nv-ink'}`}>{c.label}</button></th>
-          {COLUMNS.map(([label, key]) => {
+          {columns.map(([label, key]) => {
             const v = c.values?.[key];
             const was = before?.values?.[key];
             const change = v != null && was != null && Math.abs(v - was) > 1e-6 * Math.max(1, Math.abs(was)) ? v - was : null;
@@ -381,6 +430,16 @@ export function DynamicsCentre({ result, previous, design, compare, context, liv
     return withCompare(compare, [mine, ...more], key, pick(key, scale));
   };
   const lqr = result?.architecture === 'lqr';
+  // a wind that turns: its direction, the nacelle following it and the yaw error between them
+  const turns = series[0]?.wind_direction != null;
+  const normal = series[0]?.wind_normal != null;
+  const line = (rows, key) => rows.filter((r) => r[key] != null).map((r) => ({ x: r.time_s, y: r[key] }));
+  const yawSeries = turns ? withCompare(compare, [
+    { id: 'wind_direction', label: 'wind direction', color: CYAN, points: line(series, 'wind_direction') },
+    { id: 'nacelle_yaw', label: 'nacelle', color: ORANGE, points: line(series, 'nacelle_yaw') },
+    { id: 'yaw_error', label: 'yaw error', color: VIOLET, dashed: true, dash: '4 3', points: line(series, 'yaw_error') },
+    ...(before?.series?.[0]?.nacelle_yaw != null ? [{ id: 'nacelle_yaw-before', label: 'nacelle before the last edit', ...BEFORE, dashed: true, points: line(before.series, 'nacelle_yaw') }] : [])],
+  'nacelle_yaw', (o) => line((casesOf(o).find((c) => c.id === current.id) || casesOf(o)[0])?.series || [], 'nacelle_yaw')) : [];
   return <>
     <div className="flex flex-wrap items-center gap-3 text-[12.5px] text-nv-muted">
       <span>Response to <b className="font-medium text-nv-ink">{current.label}</b>{cases.length > 1 ? ' · click a row to see another wind' : ''}</span>
@@ -398,8 +457,10 @@ export function DynamicsCentre({ result, previous, design, compare, context, liv
         series={chart('rotor_speed', RPM, ORANGE, rated ? [{ id: 'rated', label: 'rated', color: GREY, dashed: true, dash: '2 4', points: [{ x: 0, y: rated }, { x: end, y: rated }] }] : [])} />
       <LineChart title="Pitch" unit="°" xLabel="time s" xDomain={[0, end]} xTicks={ticks(0, end)} legend={Boolean(on || before || base)} series={chart('pitch', 1, VIOLET)} />
       <LineChart title="Electrical power" unit="kW" xLabel="time s" xDomain={[0, end]} xTicks={ticks(0, end)} legend={Boolean(on || before || base)} series={chart('power', 1e-3, ORANGE)} />
-      <LineChart title="Wind speed at the rotor" unit="m/s" xLabel="time s" xDomain={[0, end]} xTicks={ticks(0, end)} legend={Boolean(on)}
-        series={withCompare(compare, [{ id: 'wind_speed', color: CYAN, points: series.map((r) => ({ x: r.time_s, y: r.wind_speed })) }], 'wind_speed', pick('wind_speed'))} />
+      <LineChart title="Wind speed at the rotor" unit="m/s" xLabel="time s" xDomain={[0, end]} xTicks={ticks(0, end)} legend={Boolean(on || normal)}
+        series={withCompare(compare, [{ id: 'wind_speed', label: normal ? 'free wind' : undefined, color: CYAN, points: series.map((r) => ({ x: r.time_s, y: r.wind_speed })) },
+          ...(normal ? [{ id: 'wind_normal', label: 'normal to the rotor', color: ORANGE, dashed: true, points: line(series, 'wind_normal') }] : [])], 'wind_speed', pick('wind_speed'))} />
+      {turns && <LineChart title="Wind direction and nacelle yaw" unit="°" xLabel="time s" xDomain={[0, end]} xTicks={ticks(0, end)} legend series={yawSeries} />}
     </div>
   </>;
 }

@@ -183,3 +183,48 @@ def test_lqr_from_weights_and_by_hand():
         d['lqr']['advanced'] = bad
         with pytest.raises(wind.WindServiceError, match=message):
             wind.dynamics_design(HAWT, config)
+
+
+def test_yaw_follows_the_iec_direction_changes():
+    """EDC: the deadband yaw turns the nacelle through the IEC angle and brings the error back under the threshold, losing less
+    energy than a fixed nacelle; a direction step settles under the threshold with the PI; the ECD turns the wind by 720°/V."""
+    from nova.physics import wind_field
+    config = wind.default()
+    d = config['dynamics']
+    d['winds'] = [{'id': 'edc', 'kind': 'edc', 'duration_s': 120.0}]
+    out = wind.dynamics(HAWT, config)
+    edc = out['cases'][0]
+    v, series = edc['values'], edc['series']
+    V, angle = series[0]['wind_speed'], series[-1]['wind_direction']
+    sigma = wind_field.iec_sigma(V, 'A')  # turbulence category of the default site
+    lam = 0.7 * min(config['site']['hub_height_m'], 60.0)
+    radius = rotors.build(HAWT)[1].tip_radius_m
+    assert angle == pytest.approx(4 * math.degrees(math.atan(sigma / (V * (1 + 0.1 * 2 * radius / lam)))), rel=1e-3)
+    assert series[-1]['nacelle_yaw'] == pytest.approx(angle, abs=d['yaw']['stop_deg'] + 0.5)
+    assert v['yaw_error_max_deg'] <= abs(angle) + 1e-6 and v['yaw_error_final_deg'] < d['yaw']['threshold_deg']
+    assert v['yaw_starts'] >= 1 and v['yaw_travel_deg'] == pytest.approx(abs(angle), rel=0.1)
+    assert 0 < v['energy_loss_pct'] < 50
+    assert any(n.startswith('Yaw: at 0.5 °/s') for n in out['notes'])
+    assert min(r['wind_normal'] for r in series) < V - 0.5  # the rotor saw the normal component only
+
+    d['yaw'] = {**d['yaw'], 'strategy': 'off'}
+    fixed = wind.dynamics(HAWT, config)['cases'][0]
+    assert all(r['nacelle_yaw'] == 0 for r in fixed['series']) and fixed['values']['yaw_travel_deg'] == 0
+    assert fixed['values']['energy_loss_pct'] > v['energy_loss_pct'] + 10
+
+    d['yaw'] = {**d['yaw'], 'strategy': 'pi'}
+    d['winds'] = [{'id': 'turn', 'kind': 'direction_step', 'change_deg': -25.0, 'at_s': 5.0, 'duration_s': 100.0}]
+    step = wind.dynamics(HAWT, config)['cases'][0]['values']
+    assert step['yaw_error_max_deg'] == pytest.approx(25.0)
+    assert step['yaw_settling_s'] is not None and step['yaw_error_final_deg'] < d['yaw']['threshold_deg']
+
+    d['yaw'] = {**d['yaw'], 'strategy': 'deadband'}
+    d['winds'] = [{'id': 'ecd', 'kind': 'coherent_gust', 'speed_m_s': 10.0, 'duration_s': 30.0},
+                  {'id': 'speed', 'kind': 'coherent_gust', 'speed_m_s': 10.0, 'duration_s': 30.0, 'with_direction': False}]
+    ecd, speed = wind.dynamics(HAWT, config)['cases']
+    assert ecd['series'][-1]['wind_direction'] == pytest.approx(72.0)  # 720° / 10 m/s
+    assert ecd['series'][-1]['wind_speed'] == pytest.approx(25.0)
+    assert 'wind_direction' not in speed['series'][0] and 'yaw_error_max_deg' not in speed['values']
+    d['yaw'] = {**d['yaw'], 'strategy': 'weathervane'}
+    with pytest.raises(wind.WindServiceError, match='Yaw strategy'):
+        wind.dynamics(HAWT, config)
