@@ -190,7 +190,7 @@ export default function StudiesWorkspace({ projectId, projectControls, onInspect
 
   return <StageLayout inputsLabel="Studies navigation" contentLabel="Study" sideLabel="Study checks"
     inputs={<>
-      <StageTitle title="Studies" detail="Compare results or explore a parameter." />
+      <StageTitle title="Sweeps and comparisons" detail="Explore a parameter, or compare solvers or designs." />
       <nav aria-label="Study type" className="-mx-3 flex flex-col gap-0.5">{types.map(([id, name, detail]) => <button key={id} type="button" aria-current={type === id ? 'page' : undefined} onClick={() => setType(id)}
         className={`flex flex-col gap-0.5 rounded-lg px-3 py-2.5 text-left ${type === id ? 'bg-nv-hover' : 'hover:bg-nv-raised'}`}>
         <span className={`font-semibold ${type === id ? 'text-nv-ink-strong' : ''}`}>{name}</span><span className="text-[12.5px] text-nv-muted">{detail}</span></button>)}</nav>

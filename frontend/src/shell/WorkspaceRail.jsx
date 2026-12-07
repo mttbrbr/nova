@@ -1,4 +1,4 @@
-import { AudioLines, Database, Fan, FlaskConical, Gauge, GitBranch, GitCompareArrows, Settings, Ship, Wrench, Zap } from 'lucide-react';
+import { AudioLines, Database, Fan, Gauge, GitBranch, GitCompareArrows, Settings, Ship, Wrench, Zap } from 'lucide-react';
 
 // Every project type has the same seven sections, in the same order and with the same icon; only their content changes
 // (a section without content for a type stays, with a note). The shared workspaces follow.
@@ -26,7 +26,6 @@ export const SECTION_CONTENT = {
 };
 const SHARED = [
   { id: 'comparisons', label: 'Comparisons', icon: GitCompareArrows, detail: 'Compare runs across projects' },
-  { id: 'studies', label: 'Studies', icon: FlaskConical, detail: 'Sweeps and solver comparisons' },
   { id: 'library', label: 'Library', icon: Database, detail: 'Airfoils, polars, models and archives' },
   { id: 'settings', label: 'Settings', icon: Settings, detail: 'Integrations and shortcuts' },
 ];

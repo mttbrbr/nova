@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { currentProjectId, openProject, studyType, waitForProject } from './helpers.mjs';
+import { currentProjectId, openProject, studyType, waitForProject, openStudies } from './helpers.mjs';
 
 const browser = await chromium.launch({ executablePath: process.env.NOVA_CHROMIUM_PATH === 'managed' ? undefined : process.env.NOVA_CHROMIUM_PATH || '/usr/bin/chromium', headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
 try {
@@ -76,7 +76,7 @@ try {
   assert.equal((await finished(queued)).state, 'succeeded');
   const simulations = await (await page.request.get(`${api}/v1/projects/${reference.project.id}/simulations`)).json();
   assert.equal(simulations.length, 1, 'A solver comparison must not create simulations');
-  await page.getByRole('navigation', { name: 'Workspaces' }).getByRole('button', { name: 'Studies', exact: true }).click();
+  await openStudies(page);
   await studyType(page, 'Solver comparison');
   await page.getByRole('button', { name: `Open study ${queued.id.slice(0, 8)}`, exact: true }).click();
   const solverTable = page.getByRole('table', { name: 'Solver comparison results', exact: true });

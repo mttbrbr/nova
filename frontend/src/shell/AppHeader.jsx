@@ -17,6 +17,22 @@ function Logo() {
   </svg>;
 }
 
+function VersionButton({ ref, open, onClick, context }) {
+  const simulation = context?.simulation;
+  const version = simulation?.version ? `v${simulation.version}` : null;
+  const name = context?.simulationName || simulation?.name || 'Simulation';
+  const locked = Boolean(context?.simulationLocked);
+  return <button ref={ref} type="button" aria-haspopup="dialog" aria-expanded={open} onClick={onClick} data-simulation-id={simulation?.id || ''}
+    aria-label={`Version: ${version || 'no version yet'} · ${name}`}
+    title={locked ? 'This version has been run, so its geometry is fixed: New version copies it to change it' : 'Versions of the project'}
+    className={`flex h-8 min-w-0 max-w-[320px] items-center gap-2 rounded-md border px-2.5 text-[13px] hover:bg-nv-hover ${open ? 'border-nv-accent bg-nv-hover' : 'border-nv-edge bg-nv-panel'}`}>
+    <span className={`shrink-0 font-mono text-[12.5px] ${version ? 'text-nv-accent' : 'text-nv-muted'}`}>{version || 'no version'}</span>
+    <span className="truncate text-nv-ink">{name}</span>
+    {locked && <Lock size={12} aria-hidden="true" className="shrink-0 text-nv-muted" />}
+    <ChevronDown size={14} aria-hidden="true" className="shrink-0 text-nv-muted" />
+  </button>;
+}
+
 const statusLabel = (context) => {
   if (!context?.project) return ['warn', 'Draft: the first rotor run saves it'];
   if (context.simulationStatus === 'modified') return ['warn', 'Unsaved changes'];
@@ -35,17 +51,16 @@ export default function AppHeader({ context, projectSlot, simulationSlot, manage
     <div aria-label="Project and simulation context" role="group" className="flex min-w-0 max-w-full shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1">
       <div ref={projectSlot} className="min-w-0 max-w-[380px]" />
       <span className="text-nv-edge-strong" aria-hidden="true">/</span>
-      <div ref={simulationSlot} className="min-w-0 max-w-[220px]" />
-      <span className="ml-1 inline-flex items-center gap-1.5 text-xs text-nv-muted"><StatusDot tone={tone} />{status}</span>
-      {/* a version that has been run keeps its geometry (reproducible results); New version copies it to change it */}
-      {context?.simulationLocked && <span className="inline-flex items-center gap-1 text-xs text-nv-muted"
-        title="This version has been run, so its geometry is fixed. New version (in the simulation options) copies it as the next version to change it.">
-        <Lock size={11} aria-hidden="true" />geometry locked</span>}
-      {models && <span className="ml-2 rounded border border-nv-edge px-1.5 py-0.5 font-mono text-[11px] text-nv-reference" title="Configured models">{models}</span>}
-      <Popover label="Simulation options" width="w-[360px]" trigger={({ ref, open, toggle }) =>
-        <IconButton ref={ref} label="Simulation options" icon={ChevronDown} active={open} aria-expanded={open} onClick={toggle} />}>
-        <div ref={manageSlot} className="flex flex-col gap-3 p-4" />
+      {/* the version, as distinct as the project: its number and name, a lock once run; the panel lists the versions and
+          holds what is done with them (open, new version, rename) */}
+      <Popover label="Versions" width="w-[420px]" trigger={({ ref, open, toggle }) => <VersionButton ref={ref} open={open} onClick={toggle} context={context} />}>
+        {(close) => <div onClick={(event) => { if (event.target.closest('[data-close-panel]')) close(); }}>
+          <div ref={simulationSlot} className="flex flex-col" />
+          <div ref={manageSlot} className="flex flex-col gap-3 border-t border-nv-line p-4" />
+        </div>}
       </Popover>
+      <span className="ml-1 inline-flex items-center gap-1.5 text-xs text-nv-muted"><StatusDot tone={tone} />{status}</span>
+      {models && <span className="ml-2 rounded border border-nv-edge px-1.5 py-0.5 font-mono text-[11px] text-nv-reference" title="Configured models">{models}</span>}
     </div>
     <div className="flex-1" />
     <div className="ml-auto flex items-center gap-1">

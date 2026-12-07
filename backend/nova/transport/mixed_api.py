@@ -12,6 +12,7 @@ from pydantic import Field
 
 import database
 from nova.adapters.registry import get as adapter_for
+from nova.application import overview as overview_service
 from nova.application import rotor_simulations
 from nova.application.external import configuration as local_configuration
 from nova.application.simulation_cases import (
@@ -119,6 +120,15 @@ def project_index():
                      'studies': sum(1 for r in executed if r.get('study') or r.get('comparison')), 'last_result': last,
                      'last_run_state': native_runs[0]['state'] if native_runs else None})
     return rows
+
+
+@router.get('/projects/{project_id}/overview')
+def project_overview(project_id: str):
+    """The versions of a project side by side: a headline value per section and the inputs that differ."""
+    item = project(project_id)
+    own = [s for s in library.list_records('simulation') if s.get('project_id') == project_id]
+    drones = {r.get('project_id') for r in library.list_records('drone')}
+    return overview_service.overview(project_id, inferred_type(item, own, drones))
 
 
 @router.delete('/projects/{project_id}')

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
-import { openProject } from './helpers.mjs';
+import { openProject, openStudies } from './helpers.mjs';
 
 const browser = await chromium.launch({ executablePath: process.env.NOVA_CHROMIUM_PATH === 'managed' ? undefined : process.env.NOVA_CHROMIUM_PATH || '/usr/bin/chromium', headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
 try {
@@ -32,7 +32,7 @@ try {
   await post('/v1/simulations', { ...lltDefinition, name: 'Mismatched RPM', inputs: { ...inputs, rpm: 6500 } });
   await page.goto(process.env.NOVA_UI_TEST_URL || 'http://127.0.0.1:5174');
   await openProject(page, project.id);
-  await page.getByRole('navigation', { name: /^(Design stages|Workspaces)$/ }).getByRole('button', { name: 'Studies', exact: true }).click();
+  await openStudies(page);
   // Comparing existing saved simulations sits under the one-simulation solver comparison.
   await page.getByRole('button', { name: /^Compare existing saved simulations/ }).click();
   const panel = page.getByRole('region', { name: 'Guided solver comparison', exact: true });

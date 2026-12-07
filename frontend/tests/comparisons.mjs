@@ -27,6 +27,7 @@ try {
 
   await page.goto(process.env.NOVA_UI_TEST_URL || 'http://127.0.0.1:5174');
   await page.getByRole('navigation', { name: 'Workspaces' }).getByRole('button', { name: 'Comparisons', exact: true }).click();
+  await page.getByRole('tab', { name: 'Runs across projects', exact: true }).click();
   const addRun = async (project) => {
     await page.getByRole('combobox', { name: 'Project to add runs from' }).selectOption(project.id);
     await page.getByRole('button', { name: /^Rotor · BEMT/ }).first().click();

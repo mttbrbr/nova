@@ -3,6 +3,7 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
+import { openStudies } from './helpers.mjs';
 
 const temporary = await mkdtemp(join(tmpdir(), 'nova-external-browser-'));
 const browser = await chromium.launch({ executablePath: process.env.NOVA_CHROMIUM_PATH === 'managed' ? undefined : process.env.NOVA_CHROMIUM_PATH || '/usr/bin/chromium', headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
@@ -41,7 +42,7 @@ try {
   await page.getByText(`Portable result imported from run ${imported.id}.`, { exact: false }).waitFor();
   const raw = await page.request.get(`${api}/v1/external-runs/${restored.id}/artifacts/source/portable.out`);
   assert.deepEqual(await raw.body(), source);
-  await navigation.getByRole('button', { name: 'Studies', exact: true }).click();
+  await openStudies(page);
   await navigation.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('button', { name: 'Open external cases and results', exact: true }).click();
   await history.locator(`option[value="${restored.id}"]`).waitFor({ state: 'attached' });
@@ -55,7 +56,7 @@ try {
   await writeFile(join(temporary, 'main.fst'), 'Process fixture input\n');
   const configuration = await post('/v1/adapters/openfast/configure', { executable: fixture, environment_kind: 'local_executable' });
   // Remount to refresh independently saved executable configurations.
-  await navigation.getByRole('button', { name: 'Studies', exact: true }).click();
+  await openStudies(page);
   await navigation.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('button', { name: 'Open external cases and results', exact: true }).click();
   await page.getByRole('combobox', { name: 'External adapter', exact: true }).selectOption('openfast');
@@ -67,7 +68,7 @@ try {
   await page.getByRole('button', { name: 'Run OpenFAST case', exact: true }).click();
   const queued = await (await submission).json();
   await page.getByRole('button', { name: 'Cancel', exact: true }).waitFor();
-  await navigation.getByRole('button', { name: 'Studies', exact: true }).click();
+  await openStudies(page);
   await page.getByRole('button', { name: 'Cancel', exact: true }).waitFor();
   await navigation.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('button', { name: 'Open external cases and results', exact: true }).click();

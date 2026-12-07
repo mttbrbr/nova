@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
-import { openProject, studyType } from './helpers.mjs';
+import { openProject, studyType, openStudies } from './helpers.mjs';
 
 const browser = await chromium.launch({ executablePath: process.env.NOVA_CHROMIUM_PATH === 'managed' ? undefined : process.env.NOVA_CHROMIUM_PATH || '/usr/bin/chromium', headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
 try {
@@ -30,7 +30,7 @@ try {
   await openProject(page, project.id);
   const context = page.locator('[aria-label="Project and simulation context"]');
   await context.getByText('Saved', { exact: true }).waitFor();
-  await page.getByRole('navigation', { name: /^(Design stages|Workspaces)$/ }).getByRole('button', { name: 'Studies', exact: true }).click();
+  await openStudies(page);
   await studyType(page, 'Parameter sweep');
   assert.equal(await page.getByRole('checkbox', { name: 'Use second sweep axis', exact: true }).isChecked(), false);
   assert.equal(await page.getByRole('combobox', { name: 'Second sweep parameter', exact: true }).count(), 0);

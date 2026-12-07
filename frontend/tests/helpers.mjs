@@ -12,6 +12,13 @@ export async function waitForProject(page, id) {
   await page.waitForFunction((value) => document.querySelector('button[aria-haspopup="dialog"][data-project-id]')?.dataset.projectId === value, id);
 }
 
+// The sweeps and the solver and design comparisons are the last section of the Rotor sheet (Studies had its own page).
+export async function openStudies(page) {
+  await page.getByRole('navigation', { name: 'Workspaces', exact: true }).getByRole('button', { name: 'Rotor', exact: true }).click();
+  const section = page.getByRole('button', { name: 'Sweeps and comparisons', exact: true });
+  if (await section.getAttribute('aria-expanded') !== 'true') await section.click();
+}
+
 export async function studyType(page, name) {
   await page.getByRole('navigation', { name: 'Study type', exact: true }).getByRole('button', { name: new RegExp(`^${name}`) }).click();
 }
@@ -23,4 +30,22 @@ export async function confirmProjectType(page, type = null) {
   if (type) await dialog.getByRole('button', { name: new RegExp(`^${type}`) }).click();
   await dialog.getByRole('button', { name: 'Create project', exact: true }).click();
   await dialog.waitFor({ state: 'detached' });
+}
+
+// The header's version button and its Versions panel (list of versions, name and actions).
+export const versionButton = (page) => page.getByRole('button', { name: /^Version:/ });
+export async function versionsPanel(page) {
+  const panel = page.getByRole('dialog', { name: 'Versions' });
+  if (!await panel.isVisible()) await versionButton(page).click();
+  return panel;
+}
+export const currentVersionId = async (page) => (await versionButton(page).getAttribute('data-simulation-id')) || '';
+export async function openVersion(page, id) {
+  const panel = await versionsPanel(page);
+  await panel.locator(`[data-simulation-id="${id}"]`).click();
+}
+export async function waitForVersion(page, id) {
+  const panel = await versionsPanel(page);
+  await panel.locator(`[data-simulation-id="${id}"]`).waitFor({ state: 'attached' });
+  await page.keyboard.press('Escape');
 }

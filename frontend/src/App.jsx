@@ -20,6 +20,7 @@ import RunChooser from './shell/RunChooser.jsx';
 import { formatValue } from './lib/blade.js';
 import BlockWorkflows from './workspaces/BlockWorkflows.jsx';
 import ComparisonsWorkspace from './workspaces/ComparisonsWorkspace.jsx';
+import VersionsOverview from './workspaces/VersionsOverview.jsx';
 import RotorSweep from './stages/RotorSweep.jsx';
 import { Button, Notice } from './ui/controls.jsx';
 import { request as backendRequest } from './backend.js';
@@ -149,6 +150,7 @@ function App() {
   const [rotorCatalog, setRotorCatalog] = useState(null);
   const [rotorSpecs, setRotorSpecs] = useState({});
   const [rotorRun, setRotorRun] = useState(null);
+  const [comparisonView, setComparisonView] = useState('versions');
   // Design sheet: which sections are open; the active view is `phase`.
   const [sheetTargets, sheetRef] = useTargets();
   // Run always asks which models to execute; the choice is applied, then the run starts.
@@ -191,8 +193,10 @@ function App() {
     backendRequest('/v1/blocks/catalog').then(setBlockCatalog).catch(() => {});
   }, []);
   // The design sheet also hosts lenses that are not stages (Sweep for rotor-engine families).
-  const designViews = rotorFamily === 'propeller' ? stageIds : [...stageIds, 'sweep'];
-  useEffect(() => { if (phase === 'sweep' && rotorFamily === 'propeller') setPhase('results'); }, [phase, rotorFamily]);
+  // The Rotor sheet ends with its studies: the Sweep lens of the rotor engine, or for the air propeller the sweeps and the
+  // solver and design comparisons that had a Studies page of their own.
+  const designViews = [...stageIds, 'sweep'];
+  useEffect(() => { if (phase === 'studies') setPhase('sweep'); }, [phase]);
   const rotorSpec = rotorFamily === 'propeller' || !rotorCatalog ? null : rotorSpecs[rotorFamily]
     || { ...rotorCatalog.defaults[rotorFamily], requirements: { ...requirementDefaults[rotorFamily] } };
   const setRotorSpec = (spec) => setRotorSpecs((all) => ({ ...all, [rotorFamily]: spec }));
@@ -551,7 +555,7 @@ function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingRun, model, rotorSpec]);
   const openSavedProject = (id, simulationId = null) => { workbench.current?.openProjectById(id, simulationId); go('design'); };
-  const compareProjects = (ids) => { setStudyRequest({ type: 'design', projectIds: ids, nonce: Date.now() }); go('studies'); };
+  const compareProjects = (ids) => { setStudyRequest({ type: 'design', projectIds: ids, nonce: Date.now() }); go('sweep'); };
   const deleteProjects = async (ids) => {
     for (const id of ids) {
       await fetch(api(`/v2/projects/${id}`), { method: 'DELETE' });
@@ -627,7 +631,7 @@ function App() {
       // Guided workflows have a single analysis node driven by the local model state.
       inputs, set, model, chooseModel, setCorrection: (key, value) => workbench.current?.setCorrection(key, value), methods: computationalMethods, context: workspaceContext, slotRef, station,
       preview: { canonical, mesh, busy: previewBusy }, openRun: (record) => workbench.current?.openRun(record), onRun: handleRun, runDisabled: runDisabled || runActive,
-      onCompare: () => { setStudyRequest({ type: 'solver', nonce: Date.now() }); go('studies'); }, compareModels, setCompareModels,
+      onCompare: () => { setStudyRequest({ type: 'solver', nonce: Date.now() }); go('sweep'); }, compareModels, setCompareModels,
     }} />,
     results: <ResultsStage r={{
       analyses, context: workspaceContext, resultContext, station, setStation, reportModel, setReportModel, resultGeometry, resultMesh, previewMesh: mesh, resultStlUrl,
@@ -667,8 +671,9 @@ function App() {
         lastPropellerRun ? (workspaceContext?.lastRunStale ? 'warn' : 'ok') : 'muted'],
     ];
   }
-  if (rotorMode) sections.push(['sweep', 'Sweep', 'Vary one input and read the response', 'muted']);
-  sections = sections.map(([id, label, summary, tone], index) => ({ id, label, summary, tone, key: String(index + 1), noInputs: id === 'sweep' }));
+  sections.push(rotorMode ? ['sweep', 'Sweep', 'Vary one input and read the response', 'muted']
+    : ['sweep', 'Sweeps and comparisons', 'One or two inputs over a range; solvers or designs side by side', 'muted']);
+  sections = sections.map(([id, label, summary, tone], index) => ({ id, label, summary, tone, key: String(index + 1), noInputs: id === 'sweep' && rotorMode }));
   const runCard = phase === 'results' ? null : rotorMode
     ? <RunCard when={rotorRun ? timeOf(rotorRun) : ''} stale={rotorStale} onOpen={rotorRun ? () => go('results') : null} onRun={handleRun} runDisabled={runDisabled || runActive}
       metrics={rotorResult ? (rotorFamily === 'hawt' || rotorFamily === 'vawt'
@@ -683,6 +688,14 @@ function App() {
     go(group === 'geometry' ? 'geometry' : 'analysis');
   };
 
+  const studiesLens = !rotorMode && designViews.includes(phase) && stageElements ? <SheetStage key="propeller-sweep" stage="sweep" active={phase === 'sweep'}
+    targets={{ inputs: sheetTargets['inputs:sweep'], content: sheetTargets.content, side: sheetTargets.side }}>
+    <StudiesWorkspace projectId={activeProjectId} projectControls={workbench} methods={computationalMethods} studyRequest={studyRequest}
+      onOpenSource={(record) => { workbench.current?.openProjectById(record.project_id, record.simulation_id); go('analysis'); }}
+      configurationBusy={busy || workspaceContext?.busy || !workspaceContext?.ready} selectedRun={selectedStudyRun} activeStudy={studyExecution} onExecutionChange={trackStudyExecution}
+      onInverseDesign={() => { setDesignMode('inverse'); go('geometry'); }}
+      onInspect={(result, snapshot, runId, index, runContext) => { receiveResult(result, snapshot, runId, `study:${runId}:${index}`, index, runContext).catch((e) => setError(e.message)); go('results'); }} />
+  </SheetStage> : null;
   const sweepLens = phase === 'sweep' && rotorMode && rotorSpec && rotorCatalog
     ? <RotorSweep key={rotorFamily} family={rotorFamily} spec={rotorSpec} catalog={rotorCatalog} presets={blockCatalog?.constraint_presets}
       targets={{ content: sheetTargets.content, side: sheetTargets.side }} onAdopt={adoptSweep}
@@ -698,10 +711,24 @@ function App() {
   if (designViews.includes(phase)) body = !stageElements
     ? <div className="grid flex-1 place-items-center text-[13px] text-nv-muted">Loading rotor models…</div>
     : <DesignSheet sections={sections} active={phase} onSection={onSection} targetRef={sheetRef} runCard={runCard} />;
-  else if (phase === 'comparisons') body = <ComparisonsWorkspace onOpenRun={(record) => run(async () => {
-    await workbench.current?.openProjectById(record.project_id, record.simulation_id);
-    workbench.current?.openRun(record); go('results');
-  })} />;
+  // Comparisons: the versions of the open project side by side (overview), or runs of any projects overlaid
+  else if (phase === 'comparisons') body = <div className="flex min-h-0 flex-1 flex-col">
+    <div role="tablist" aria-label="Comparison kind" className="flex shrink-0 gap-1 border-b border-nv-line px-6 pt-3">
+      {[['versions', 'Versions of this project'], ['runs', 'Runs across projects']].map(([id, label]) => <button key={id} type="button" role="tab"
+        aria-selected={comparisonView === id} onClick={() => setComparisonView(id)}
+        className={`-mb-px border-b-2 px-3 pb-2.5 text-[13px] ${comparisonView === id ? 'border-nv-accent text-nv-ink-strong' : 'border-transparent text-nv-muted hover:text-nv-ink'}`}>{label}</button>)}
+    </div>
+    {comparisonView === 'versions'
+      ? <VersionsOverview projectId={activeProjectId} currentId={workspaceContext?.simulation?.id}
+        onOpenCell={(simulationId, section) => run(async () => {
+          if (simulationId !== workspaceContext?.simulation?.id) await workbench.current?.openProjectById(activeProjectId, simulationId);
+          go(section === 'design' ? 'results' : section);
+        })} />
+      : <ComparisonsWorkspace onOpenRun={(record) => run(async () => {
+        await workbench.current?.openProjectById(record.project_id, record.simulation_id);
+        workbench.current?.openRun(record); go('results');
+      })} />}
+  </div>;
   // an external simulation (PyWake, OpenFAST) keeps its case editor in the Workflow section; the others use the block canvas
   else if (phase === 'workflow' && ['pywake', 'openfast'].includes(workspaceContext?.kind)) body = <div ref={slotRef('graph')} className="flex min-h-0 flex-1 flex-col overflow-auto" />;
   else if (phase === 'workflow') body = <BlockWorkflows seed={blockSeed} scope={{ type: projectType, id: activeProjectId || null }}
@@ -721,11 +748,6 @@ function App() {
     context={workspaceContext} view={phase} canonical={canonical || workspaceContext?.geometry} airfoil={inputs.airfoil} onNavigate={go} />;
   else if (SECTION_PHASES.includes(phase)) body = <SectionNote projectType={sectionType} section={phase}
     onOpenTemplate={(id) => backendRequest(`/v1/blocks/templates/${id}`).then(openWorkflow).catch((e) => setError(e.message))} />;
-  else if (phase === 'studies') body = <StudiesWorkspace projectId={activeProjectId} projectControls={workbench} methods={computationalMethods} studyRequest={studyRequest}
-    onOpenSource={(record) => { workbench.current?.openProjectById(record.project_id, record.simulation_id); go('analysis'); }}
-    configurationBusy={busy || workspaceContext?.busy || !workspaceContext?.ready} selectedRun={selectedStudyRun} activeStudy={studyExecution} onExecutionChange={trackStudyExecution}
-    onInverseDesign={() => { setDesignMode('inverse'); go('geometry'); }}
-    onInspect={(result, snapshot, runId, index, runContext) => { receiveResult(result, snapshot, runId, `study:${runId}:${index}`, index, runContext).catch((e) => setError(e.message)); go('results'); }} />;
   else if (phase === 'settings') body = <SettingsWorkspace onOpenLegacy={() => go('integrations')} />;
   else if (phase === 'integrations') body = <div className="min-h-0 flex-1 overflow-auto"><IntegrationsWorkspace activeExecution={externalExecution} onExecutionChange={trackExternalExecution} draft={integrationDraft} onDraftChange={setIntegrationDraft} /></div>;
   else body = <LibraryWorkspace l={{
@@ -752,12 +774,13 @@ function App() {
         {body}
         {sheetStages}
         {sweepLens}
+        {studiesLens}
       </div>
     </div>
     <EngineeringWorkspace ref={workbench} inputs={payload} model={model}
       onResult={receiveResult} onOpen={openDraft} onProjectChange={setActiveProjectId} onConfigChange={setExecutionStamp} onCompatibility={setGuidedCompatible} onAdvanced={() => setPhase('workflow')}
       onNewDraft={defaultSimulation} onContextChange={setWorkspaceContext} onLoadedModel={setModel} onShowResults={showRunResults}
-      onShowStudies={(record) => { setSelectedStudyRun(record || null); go('studies'); }} onBrowseProjects={() => { setLibraryTab('projects'); go('library'); }} uiBusy={busy} slots={slots}
+      onShowStudies={(record) => { setSelectedStudyRun(record || null); go('sweep'); }} onBrowseProjects={() => { setLibraryTab('projects'); go('library'); }} uiBusy={busy} slots={slots}
       rotorFamily={rotorFamily} rotorSpec={rotorSpec} onRotorOpen={openRotor} onRotorResult={(record) => { setRotorRun(record); showRunResults(); }}
       projectType={projectType} projectTypeLabel={PROJECT_TYPES.find((t) => t.id === projectType)?.short} />
     {typeChooser && <ProjectTypeChooser initial={projectType} onCancel={() => setTypeChooser(false)} onConfirm={(choice) => createProject(choice).catch((e) => setError(e.message))} />}

@@ -1,3 +1,4 @@
+import { Lock, Plus } from 'lucide-react';
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Background, Controls, Handle, Position, ReactFlow } from '@xyflow/react';
@@ -66,6 +67,26 @@ const nodeTypes = { operation: Operation };
 // The controller stays mounted for the whole session; its controls are rendered
 // into the slots of whichever workspace is visible (header, Geometry, Analysis,
 // Workflow), so switching workspaces never resets project or run state.
+// The versions of the project in the header's Versions panel: number, name, whether it has been run, when it changed.
+function VersionList({ simulations, current, draftName, disabled, onOpen }) {
+  const when = (value) => value ? new Date(value).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : '';
+  const rows = [...simulations].sort((a, b) => String(b.version || '').localeCompare(String(a.version || ''), undefined, { numeric: true }));
+  return <div className="flex flex-col p-1.5">
+    <p className="m-0 px-2.5 pb-1 pt-1.5 text-xs text-nv-muted">{simulations.length ? `Versions · ${simulations.length}` : 'Versions'}</p>
+    {!current && <div aria-current="true" className="flex items-center gap-3 rounded-md bg-nv-active px-2.5 py-2 text-[13px]">
+      <span className="w-14 shrink-0 font-mono text-xs text-nv-muted">draft</span><span className="min-w-0 flex-1 truncate">{draftName}</span>
+      <span className="text-xs text-nv-muted">not saved yet</span></div>}
+    {rows.map((s) => <button key={s.id} type="button" data-simulation-id={s.id} data-close-panel disabled={disabled} aria-current={current?.id === s.id ? 'true' : undefined}
+      onClick={() => { if (current?.id !== s.id) onOpen(s); }}
+      className={`flex items-center gap-3 rounded-md px-2.5 py-2 text-left text-[13px] disabled:opacity-50 ${current?.id === s.id ? 'bg-nv-active' : 'hover:bg-nv-active'}`}>
+      <span className={`w-14 shrink-0 font-mono text-xs ${current?.id === s.id ? 'text-nv-accent' : 'text-nv-reference'}`}>v{s.version || '—'}</span>
+      <span className="min-w-0 flex-1 truncate text-nv-ink">{s.name}{s.kind && !['propeller', 'rotor'].includes(s.kind) ? <span className="text-nv-muted"> · {s.kind}</span> : null}</span>
+      <span className="inline-flex shrink-0 items-center gap-1 text-xs text-nv-muted">{s.locked ? <><Lock size={11} aria-hidden="true" />run</> : 'editable'}</span>
+      <span className="w-14 shrink-0 text-right text-xs text-nv-muted">{when(s.updated_at || s.created_at)}</span>
+    </button>)}
+  </div>;
+}
+
 const EngineeringWorkspace = forwardRef(function EngineeringWorkspace({ inputs, model, onOpen, onResult, onAdvanced, onConfigChange, onCompatibility, onProjectChange, onContextChange, onLoadedModel, onShowResults, onShowStudies, onNewDraft, onBrowseProjects, uiBusy = false, slots = {}, rotorFamily = 'propeller', rotorSpec = null, onRotorOpen, onRotorResult, projectType = null, projectTypeLabel = null }, ref) {
   const activation = useRef(0);
   const [workflow, setWorkflow] = useState(null);
@@ -529,11 +550,9 @@ const EngineeringWorkspace = forwardRef(function EngineeringWorkspace({ inputs, 
     else setMessage(`${r.simulation_name || r.name} · ${r.state}${r.error ? ` · ${r.error}` : ''}`);
   };
   const portal = (name, content) => slots[name] ? createPortal(content, slots[name]) : null;
-  const headerSelect = 'h-8 w-full min-w-0 max-w-[220px] cursor-pointer appearance-none truncate rounded-md bg-transparent px-2 text-[13px] hover:bg-nv-hover disabled:cursor-not-allowed disabled:opacity-50';
   const projectPicker = <ProjectPicker project={project} draftName={inputs?.project_name} typeLabel={projectTypeLabel} locked={locked} onOpen={(id, simulationId) => act(() => openProjectById(id, simulationId))} onBrowse={() => onBrowseProjects?.()} />;
-  const simulationPicker = <select aria-label="Open saved simulation" title="Version" className={`${headerSelect} text-nv-ink`} disabled={locked || !project} value={simulation?.id || ''} onChange={(e) => {
-    const saved = simulations.find((s) => s.id === e.target.value); if (saved) act(() => openSimulation(saved));
-  }}><option value="" disabled={Boolean(simulation)} className="bg-nv-panel">{simulationName} · no version yet</option>{simulations.map((s) => <option key={s.id} value={s.id} className="bg-nv-panel">v{s.version || '—'} · {s.name}{s.locked ? ' · run' : ''}</option>)}</select>;
+  const simulationPicker = <VersionList simulations={simulations} current={simulation} draftName={simulationName} disabled={locked}
+    onOpen={(saved) => act(() => openSimulation(saved))} />;
   const geometryEdited = geometry && stable(geometry.definition) !== stable(Object.fromEntries(geometryFields.map((key) => [key, inputs[key]])));
   const selectedAsset = assets.find((a) => a.id === assetId);
 
@@ -541,17 +560,21 @@ const EngineeringWorkspace = forwardRef(function EngineeringWorkspace({ inputs, 
     {portal('projectSelector', projectPicker)}
     {portal('simulationSelector', simulationPicker)}
     {portal('manage', <>
-      <label className="flex flex-col gap-1.5 text-[13px] text-nv-muted">Simulation name
+      <label className="flex flex-col gap-1.5 text-[13px] text-nv-muted">Name of this version
         <input aria-label="Simulation name" maxLength={120} className={field} value={simulationName} disabled={locked} onChange={(e) => setSimulationName(e.target.value)} /></label>
-      <p className="m-0 text-xs text-nv-muted">{simulation ? `Version ${simulation.version || '—'}${simulationLocked ? ' · run, geometry locked' : ''} · revision ${simulation.revision} · ${simulationDirty ? 'unsaved changes' : 'saved configuration'}` : 'New configuration · saved separately within the project'} · {(external ? [kind] : modelNames(currentGraph)).map((m) => m.toUpperCase()).join(' + ') || 'geometry only'}</p>
+      <p className="m-0 text-xs text-nv-muted">{simulation ? `${simulationLocked ? 'Run: geometry locked' : 'Not run yet: geometry editable'} · ${simulationDirty ? 'unsaved changes' : 'saved'}` : 'Not saved yet: the first rotor run creates the version'} · {(external ? [kind] : modelNames(currentGraph)).map((m) => m.toUpperCase()).join(' + ') || 'geometry only'}</p>
+      <button className={`${button} !justify-start gap-2 text-left ${simulationLocked ? '!border-nv-accent/60' : ''}`} disabled={locked || !simulation} data-close-panel onClick={() => act(newVersion)}>
+        <Plus size={14} aria-hidden="true" className="shrink-0 text-nv-accent" />
+        <span className="flex flex-col py-1.5"><span className="text-nv-ink-strong">New version</span><span className="text-xs text-nv-muted">{!simulationLocked ? 'Not needed yet: this version is still editable' : `Copies v${simulation.version} with its geometry, editable again`}</span></span></button>
       <div className="grid grid-cols-2 gap-2">
-        <button className={button} disabled={locked || !simulation} title="Copy this version's geometry as the next patch version" onClick={() => act(newVersion)}>New version</button>
-        <button className={button} disabled={locked} onClick={() => act(() => newSimulation())}>New simulation</button>
-        <button className={button} disabled={locked} onClick={() => act(cloneSimulation)}>Duplicate simulation</button>
-        <button className={button} disabled={locked} onClick={() => act(() => newSimulation('pywake'))}>New PyWake simulation</button>
-        <button className={button} disabled={locked} onClick={() => act(() => newSimulation('openfast'))}>New OpenFAST simulation</button>
+        <button className={button} disabled={locked} data-close-panel title="Same geometry, analysis settings back to their defaults" onClick={() => act(() => newSimulation())}>New simulation</button>
+        <button className={button} disabled={locked} data-close-panel title="Copies the current configuration, unsaved edits included" onClick={() => act(cloneSimulation)}>Duplicate simulation</button>
       </div>
-      <p className="m-0 text-xs leading-relaxed text-nv-muted">New keeps the selected geometry and resets analysis settings to defaults. Duplicate copies the current configuration, including unsaved edits.</p>
+      <details className="text-[13px]"><summary className="cursor-pointer text-nv-muted hover:text-nv-ink">External solvers</summary>
+        <div className="mt-2 grid grid-cols-2 gap-2">
+          <button className={button} disabled={locked} data-close-panel onClick={() => act(() => newSimulation('pywake'))}>New PyWake simulation</button>
+          <button className={button} disabled={locked} data-close-panel onClick={() => act(() => newSimulation('openfast'))}>New OpenFAST simulation</button>
+        </div></details>
     </>)}
     {portal('menu', <>
       <span aria-hidden="true" className="mx-1.5 my-1 h-px bg-nv-edge" />

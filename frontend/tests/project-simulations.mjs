@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { currentProjectId, openProject, studyType, waitForProject, confirmProjectType } from './helpers.mjs';
+import { currentProjectId, openProject, studyType, waitForProject, confirmProjectType, currentVersionId, openVersion, versionsPanel, waitForVersion, openStudies } from './helpers.mjs';
 
 const API = process.env.NOVA_API_TEST_URL || 'http://127.0.0.1:8777/api';
 
@@ -23,9 +23,7 @@ try {
     await control.click();
   };
   const simulationOptions = async () => {
-    const panel = page.getByRole('dialog', { name: 'Simulation options' });
-    if (!await panel.isVisible()) await page.getByRole('button', { name: 'Simulation options', exact: true }).click();
-    return panel;
+    return versionsPanel(page);
   };
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -46,7 +44,7 @@ try {
   await page.getByRole('dialog', { name: /^Run / }).getByRole('button', { name: 'Start run', exact: true }).click();
   await page.getByRole('button', { name: 'Export CSV', exact: true }).waitFor({ timeout: 30000 });
   const projectId = await currentProjectId(page);
-  const baselineId = await page.getByRole('combobox', { name: 'Open saved simulation' }).inputValue();
+  const baselineId = await currentVersionId(page);
   assert.ok(projectId && baselineId);
   await context.getByText('Saved', { exact: true }).waitFor();
   const executions = page.getByRole('button', { name: /^View execution / });
@@ -56,7 +54,7 @@ try {
   await page.getByRole('button', { name: 'Run simulation', exact: true }).click();
   await page.getByRole('dialog', { name: /^Run / }).getByRole('button', { name: 'Start run', exact: true }).click();
   await executions.nth(1).waitFor({ timeout: 30000 });
-  assert.equal(await page.getByRole('combobox', { name: 'Open saved simulation' }).inputValue(), baselineId);
+  assert.equal(await currentVersionId(page), baselineId);
   await (await simulationOptions()).getByRole('button', { name: 'New simulation', exact: true }).click();
   await (await simulationOptions()).getByRole('textbox', { name: 'Simulation name', exact: true }).fill('LLT 6500');
   await page.getByRole('radio', { name: /\(LLT\)$/ }).check();
@@ -67,10 +65,10 @@ try {
   await page.getByRole('button', { name: 'Run simulation', exact: true }).click();
   await page.getByRole('dialog', { name: /^Run / }).getByRole('button', { name: 'Start run', exact: true }).click();
   await executions.nth(2).waitFor({ timeout: 30000 });
-  const comparisonId = await page.getByRole('combobox', { name: 'Open saved simulation' }).inputValue();
+  const comparisonId = await currentVersionId(page);
   assert.notEqual(comparisonId, baselineId);
   assert.equal(await currentProjectId(page), projectId);
-  await page.getByRole('combobox', { name: 'Open saved simulation' }).selectOption(baselineId);
+  await openVersion(page, baselineId);
   await context.getByText('BEMT', { exact: true }).waitFor();
   await context.getByText('Saved', { exact: true }).waitFor();
   assert.equal(await page.getByRole('radio', { name: /\(BEMT\)$/ }).isChecked(), true);
@@ -78,8 +76,8 @@ try {
   await context.getByText('Unsaved changes', { exact: true }).waitFor();
   await (await simulationOptions()).getByRole('button', { name: 'Duplicate simulation', exact: true }).click();
   await context.getByText('Saved', { exact: true }).waitFor();
-  await page.getByRole('combobox', { name: 'Open saved simulation' }).locator('option:checked').filter({ hasText: 'BEMT baseline copy' }).waitFor({ state: 'attached' });
-  const cloneId = await page.getByRole('combobox', { name: 'Open saved simulation' }).inputValue();
+  await page.getByRole('button', { name: /^Version: .*BEMT baseline copy/ }).waitFor();
+  const cloneId = await currentVersionId(page);
   assert.notEqual(cloneId, baselineId);
   await page.getByRole('button', { name: firstRunLabel, exact: true }).click();
   await page.getByText('Technical report', { exact: true }).waitFor();
@@ -88,7 +86,7 @@ try {
   await projectAction('Close project');
   await context.getByText(/^Draft: the first rotor run/).waitFor();
   await openProject(page, projectId);
-  await page.getByRole('combobox', { name: 'Open saved simulation' }).locator(`option[value="${cloneId}"]`).waitFor({ state: 'attached' });
+  await waitForVersion(page, cloneId);
   await context.getByText('Saved', { exact: true }).waitFor();
   const configurations = await (await page.request.get(`${API}/v1/projects/${projectId}/simulations`)).json();
   assert.equal(configurations.length, 3);
@@ -118,15 +116,15 @@ try {
   assert.equal(oldRun.geometry_revision, originalGeometry);
   assert.equal(oldRun.result.geometry.diameter_m, 0.25);
   // Switching a dirty draft requires a deliberate discard or save decision.
-  await page.getByRole('combobox', { name: 'Open saved simulation' }).selectOption(baselineId);
+  await openVersion(page, baselineId);
   await page.getByRole('dialog', { name: 'Unsaved simulation changes' }).waitFor();
   await page.getByRole('button', { name: 'Keep editing', exact: true }).click();
-  assert.equal(await page.getByRole('combobox', { name: 'Open saved simulation' }).inputValue(), cloneId);
-  await page.getByRole('combobox', { name: 'Open saved simulation' }).selectOption(baselineId);
+  assert.equal(await currentVersionId(page), cloneId);
+  await openVersion(page, baselineId);
   await page.getByRole('button', { name: 'Discard changes', exact: true }).click();
   await context.getByText('Saved', { exact: true }).waitFor();
   assert.equal(await geometrySection.getByLabel('Diameter', { exact: true }).inputValue(), '0.27');
-  await page.getByRole('combobox', { name: 'Open saved simulation' }).selectOption(cloneId);
+  await openVersion(page, cloneId);
   await context.getByText('Saved', { exact: true }).waitFor();
   await page.waitForFunction(() => document.querySelector('input[aria-label="Diameter"]')?.value === '0.25');
   // One global Save publishes changed geometry only for the current simulation.
@@ -146,7 +144,7 @@ try {
   await (await simulationOptions()).getByRole('button', { name: 'Duplicate simulation', exact: true }).click();
   await page.getByText('Independent simulation copy created', { exact: true }).waitFor();
   await context.getByText('Saved', { exact: true }).waitFor();
-  const geometryCopyId = await page.getByRole('combobox', { name: 'Open saved simulation' }).inputValue();
+  const geometryCopyId = await currentVersionId(page);
   assert.notEqual(geometryCopyId, cloneId);
   const afterCopy = await (await page.request.get(`${API}/v1/projects/${projectId}/simulations`)).json();
   assert.equal(afterCopy.find((item) => item.id === geometryCopyId).inputs.diameter, 0.28);
@@ -177,7 +175,7 @@ try {
   await page.reload();
   await openProject(page, projectId);
   await context.getByText('Saved', { exact: true }).waitFor();
-  await navigation.getByRole('button', { name: 'Studies', exact: true }).click();
+  await openStudies(page);
   await studyType(page, 'Parameter sweep');
   let release;
   let received;
@@ -227,12 +225,12 @@ try {
   assert.equal(await page.getByRole('button', { name: 'Cancel', exact: true }).count(), 1);
   assert.equal(await page.getByRole('button', { name: 'Cancel study', exact: true }).count(), 0);
   await openProject(page, projectId);
-  await navigation.getByRole('button', { name: 'Studies', exact: true }).click();
+  await openStudies(page);
   verifyOtherScope = true;
   await barrier(otherScopePolled, 'study polling after project switch');
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await page.getByRole('button', { name: 'Cancel', exact: true }).waitFor({ state: 'detached' });
-  assert.equal(await page.getByRole('button', { name: 'Run simulation', exact: true }).count(), 0);  // the header Run is for the Rotor section
+  assert.equal(await page.getByRole('button', { name: 'Run simulation', exact: true }).count(), 1);  // the studies are part of the Rotor sheet, which keeps its Run
   assert.equal(cancelRequested, true, 'A study must remain cancellable after leaving its workspace and changing project');
   assert.deepEqual(errors, []);
   console.log('Project context, three independent configurations, repeated runs, model coherence, historical results and reopen passed.');

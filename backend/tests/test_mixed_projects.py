@@ -121,6 +121,20 @@ class MixedProjectTests(unittest.TestCase):
         imported = self.post('/api/v2/projects/import', {'content_base64': base64.b64encode(archive.content).decode()})
         self.assertEqual(self.client.get(f"/api/v2/projects/{imported['id']}").json().get('project_type'), 'drone')
 
+    def test_overview_lists_versions_rows_and_differing_inputs(self):
+        graph = template()
+        inputs = test_api_contract.ApiContractTests.geometry_payload()
+        first = self.save('propeller', {'inputs': inputs, 'workflow': graph})
+        second = self.save('propeller', {'inputs': {**inputs, 'rpm': inputs['rpm'] + 500}, 'workflow': graph})
+        out = self.client.get(f"/api/v2/projects/{self.project['id']}/overview").json()
+        self.assertEqual([v['id'] for v in out['versions']], [first['id'], second['id']])
+        self.assertEqual(out['project_type'], 'propeller')
+        self.assertTrue(all(set(row['values']) == {first['id'], second['id']} for row in out['rows']))
+        self.assertTrue(all(value is None for row in out['rows'] for value in row['values'].values()))  # nothing run yet
+        rpm = next(row for row in out['inputs'] if row['label'] == 'Rotor · rpm')
+        self.assertEqual(rpm['values'][second['id']] - rpm['values'][first['id']], 500)
+        self.assertEqual(self.client.get('/api/v2/projects/missing/overview').status_code, 404)
+
     def test_case_revision_and_portable_executable_rejection(self):
         case = self.openfast()
         first = self.save('openfast', {'case': case})

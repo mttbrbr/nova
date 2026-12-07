@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { currentProjectId, openProject, studyType, confirmProjectType } from './helpers.mjs';
+import { currentProjectId, openProject, studyType, confirmProjectType, openStudies } from './helpers.mjs';
 
 const browser = await chromium.launch({ executablePath: process.env.NOVA_CHROMIUM_PATH === 'managed' ? undefined : process.env.NOVA_CHROMIUM_PATH || '/usr/bin/chromium',
   headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
@@ -47,7 +47,7 @@ try {
   await openProject(page, projectId);
   await page.getByRole('navigation', { name: 'Workspaces', exact: true }).getByRole('button', { name: 'Workflow', exact: true }).click();
   await page.getByRole('button', { name: 'Templates', exact: true }).waitFor();
-  await page.getByRole('button', { name: 'Studies', exact: true }).click();
+  await openStudies(page);
   assert.equal(await page.getByRole('complementary', { name: 'Stage inputs' }).count(), 0);
   await studyType(page, 'Parameter sweep');
   await page.getByRole('textbox', { name: 'Sweep values', exact: true }).fill('3500, 4250, 5000');
@@ -87,7 +87,7 @@ try {
   assert.equal((await externalDownload).suggestedFilename(), 'openfast-results.csv');
   const importedId = await page.getByRole('combobox', { name: 'Saved external run', exact: true }).inputValue();
   assert.ok(importedId);
-  await page.getByRole('button', { name: 'Studies', exact: true }).click();
+  await openStudies(page);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('button', { name: 'Open external cases and results', exact: true }).click();
   await page.getByRole('combobox', { name: 'Saved external run', exact: true }).locator(`option[value="${importedId}"]`).waitFor({ state: 'attached' });
@@ -105,7 +105,7 @@ try {
     assert.equal((await pywakeDownload).suggestedFilename(), 'pywake-results.csv');
     const pywakeId = await page.getByRole('combobox', { name: 'Saved external run', exact: true }).inputValue();
     assert.ok(pywakeId);
-    await page.getByRole('button', { name: 'Studies', exact: true }).click();
+    await openStudies(page);
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByRole('button', { name: 'Open external cases and results', exact: true }).click();
     await page.getByRole('combobox', { name: 'Saved external run', exact: true }).locator(`option[value="${pywakeId}"]`).waitFor({ state: 'attached' });

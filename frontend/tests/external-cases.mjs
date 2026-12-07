@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { openStudies } from './helpers.mjs';
 
 const browser = await chromium.launch({ executablePath: process.env.NOVA_CHROMIUM_PATH === 'managed' ? undefined : process.env.NOVA_CHROMIUM_PATH || '/usr/bin/chromium', headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
 try {
@@ -69,7 +70,7 @@ try {
   await page.waitForFunction(() => !document.querySelector('[aria-label="Turbine 3 x [m]"]'));
   await page.getByRole('spinbutton', { name: 'Turbine 2 x [m]', exact: true }).fill('650');
   await page.getByRole('textbox', { name: 'Case notes', exact: true }).fill('Unsaved navigation draft');
-  await page.getByRole('navigation', { name: /^(Design stages|Workspaces)$/ }).getByRole('button', { name: 'Studies', exact: true }).click();
+  await openStudies(page);
   await openIntegrations();
   await page.getByRole('textbox', { name: 'Python environment interpreter', exact: true }).waitFor();
   assert.equal(await page.getByRole('combobox', { name: 'External adapter', exact: true }).inputValue(), 'pywake');

@@ -1,14 +1,12 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { confirmProjectType, currentProjectId } from './helpers.mjs';
+import { confirmProjectType, currentProjectId, currentVersionId, openVersion, versionsPanel, waitForVersion } from './helpers.mjs';
 
 const browser = await chromium.launch({ executablePath: process.env.NOVA_CHROMIUM_PATH === 'managed' ? undefined : process.env.NOVA_CHROMIUM_PATH || '/usr/bin/chromium', headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   const simulationOptions = async () => {
-    const panel = page.getByRole('dialog', { name: 'Simulation options' });
-    if (!await panel.isVisible()) await page.getByRole('button', { name: 'Simulation options', exact: true }).click();
-    return panel;
+    return versionsPanel(page);
   };
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -23,36 +21,38 @@ try {
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   const context = page.getByLabel('Project and simulation context');
   await context.getByText('Saved', { exact: true }).waitFor();
-  const nativeId = await page.getByLabel('Open saved simulation').inputValue();
+  const nativeId = await currentVersionId(page);
   const projectId = await currentProjectId(page);
-  await (await simulationOptions()).getByRole('button', { name: 'New PyWake simulation', exact: true }).click();
+  const versions = await simulationOptions();
+  await versions.getByText('External solvers', { exact: true }).click();
+  await versions.getByRole('button', { name: 'New PyWake simulation', exact: true }).click();
   await (await simulationOptions()).getByLabel('Simulation name', { exact: true }).fill('Wind farm');
   await page.getByLabel('Turbine 2 x [m]', { exact: true }).fill('700');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   // 'Saved' is already shown for the previous simulation: wait until the selector moves to the newly saved one
-  await page.waitForFunction((id) => { const el = document.querySelector('select[aria-label="Open saved simulation"]'); return el?.value && el.value !== id; }, nativeId);
+  await page.waitForFunction((id) => { const el = document.querySelector('button[aria-label^="Version:"]'); return el?.dataset.simulationId && el.dataset.simulationId !== id; }, nativeId);
   await context.getByText('Saved', { exact: true }).waitFor();
-  const wakeId = await page.getByLabel('Open saved simulation').inputValue();
+  const wakeId = await currentVersionId(page);
   assert.notEqual(wakeId, nativeId);
   assert.equal(await currentProjectId(page), projectId);
   await page.getByLabel('Turbine 2 x [m]', { exact: true }).fill('900');
-  await page.getByLabel('Open saved simulation').selectOption(nativeId);
+  await openVersion(page, nativeId);
   await page.getByRole('dialog', { name: 'Unsaved simulation changes' }).waitFor();
   await page.getByRole('button', { name: 'Keep editing', exact: true }).click();
   assert.equal(await page.getByLabel('Turbine 2 x [m]', { exact: true }).inputValue(), '900');
-  await page.getByLabel('Open saved simulation').selectOption(nativeId);
+  await openVersion(page, nativeId);
   await page.getByRole('button', { name: 'Discard changes', exact: true }).click();
   await context.getByText('Saved', { exact: true }).waitFor();
-  await page.getByLabel('Open saved simulation').selectOption(wakeId);
+  await openVersion(page, wakeId);
   await page.getByLabel('Turbine 2 x [m]', { exact: true }).waitFor();
   assert.equal(await page.getByLabel('Turbine 2 x [m]', { exact: true }).inputValue(), '700');
   await page.getByLabel('Turbine 2 x [m]', { exact: true }).fill('850');
   await (await simulationOptions()).getByRole('button', { name: 'Duplicate simulation', exact: true }).click();
   await (await simulationOptions()).getByLabel('Simulation name', { exact: true }).filter({ visible: true }).waitFor();
   await context.getByText('Saved', { exact: true }).waitFor();
-  assert.notEqual(await page.getByLabel('Open saved simulation').inputValue(), wakeId);
+  assert.notEqual(await currentVersionId(page), wakeId);
   assert.equal(await page.getByLabel('Turbine 2 x [m]', { exact: true }).inputValue(), '850');
-  await page.getByLabel('Open saved simulation').selectOption(wakeId);
+  await openVersion(page, wakeId);
   assert.equal(await page.getByLabel('Turbine 2 x [m]', { exact: true }).inputValue(), '700');
   assert.deepEqual(errors, []);
   console.log('Mixed native/PyWake project persistence and draft protection passed');
