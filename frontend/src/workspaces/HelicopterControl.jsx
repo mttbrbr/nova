@@ -198,18 +198,31 @@ export function helicopterSections({ hc, setHc, head, setHead, layout, design, c
 
 // ------------------------------------------------------------------ centre
 
+// Heading kept continuous: a turn through ±180° is drawn as a turn, not as a jump across the chart
+const ANGLES = new Set(['yaw', 'yaw_ref']);
+function unwrap(values) {
+  const out = [];
+  let shift = 0;
+  values.forEach((y, i) => {
+    if (i > 0 && y != null && values[i - 1] != null) shift -= 360 * Math.round((y - values[i - 1]) / 360);
+    out.push(y == null ? y : y + shift);
+  });
+  return out;
+}
+const column = (series, key) => (ANGLES.has(key) ? unwrap(series[key]) : series[key]);
+
 function Charts({ flight, previous, compare }) {
   const s = flight.series;
   const t = s.time_s;
   const end = t[t.length - 1];
   const ticks = [0, end / 2, end];
-  const line = (key, color, label, dashed) => ({ id: key, color, label, dashed, points: t.map((x, i) => ({ x, y: s[key][i] })) });
+  const line = (key, color, label, dashed) => { const y = column(s, key); return { id: key, color, label, dashed, points: t.map((x, i) => ({ x, y: y[i] })) }; };
   const before = previous?.series?.time_s ? previous.series : null;
-  const was = (key, label) => (before?.[key] ? [{ id: `${key}-before`, label, ...BEFORE, dashed: true, points: before.time_s.map((x, i) => ({ x, y: before[key][i] })) }] : []);
+  const was = (key, label) => (before?.[key] ? [{ id: `${key}-before`, label, ...BEFORE, dashed: true, points: ((y) => before.time_s.map((x, i) => ({ x, y: y[i] })))(column(before, key)) }] : []);
   const other = flight.comparison;
   const otherName = other ? (other.architecture === 'lqr' ? 'LQR' : 'PID') : '';
   const ghost = (key, color) => (other?.series?.[key] ? [{ id: `${key}-other`, color, label: `${key} ${otherName}`, dashed: true,
-    points: other.series.time_s.map((x, i) => ({ x, y: other.series[key][i] })) }] : []);
+    points: ((y) => other.series.time_s.map((x, i) => ({ x, y: y[i] })))(column(other.series, key)) }] : []);
   const theirs = (key) => (o) => (o.series?.time_s || []).map((x, i) => ({ x, y: o.series[key][i] }));
   const track = flight.scenario?.kind === 'waypoints' && s.east_ref;
   const span = track ? Math.max(1, ...s.east.map(Math.abs), ...s.east_ref.map(Math.abs)) : 1;
