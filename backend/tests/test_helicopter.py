@@ -5,20 +5,14 @@ import pytest
 
 from nova.application import drone
 from nova.physics import helicopter
-
-R = 8.18
-
-
-def uh60_like():
-    r = np.linspace(0.15 * R, R, 20)
-    return {'radius_m': R, 'blades': 4, 'stations': [{'radius_m': x, 'chord_m': 0.53, 'twist_deg': -18 * (x / R - 0.75)} for x in r]}
+from tests.reference_rotor import BLADE_KG, FLAP_HINGE_PCT, MASS_KG, RPM, R, reference_rotor
 
 
 def test_articulated_rotor_matches_textbook_values():
-    out = helicopter.analyse(uh60_like(), {'rpm': 258, 'flap_hinge_offset_pct': 4.66, 'blade_mass_kg': 116}, 7500, 'single')
+    out = helicopter.analyse(reference_rotor(), {'rpm': RPM, 'flap_hinge_offset_pct': FLAP_HINGE_PCT, 'blade_mass_kg': BLADE_KG}, MASS_KG, 'single')
     v = out['values']
     # ν_β² = 1 + 3e / (2(1 − e)) for a uniform blade: 1.036/rev for e = 4.66 %
-    assert v['flap_frequency_per_rev'] == pytest.approx(math.sqrt(1 + 1.5 * 0.0466 / (1 - 0.0466)), rel=1e-6)
+    assert v['flap_frequency_per_rev'] == pytest.approx(math.sqrt(1 + 1.5 * FLAP_HINGE_PCT / 100 / (1 - FLAP_HINGE_PCT / 100)), rel=1e-6)
     # flapping lags the cyclic by a little less than 90° when ν > 1
     assert 80 < v['flap_phase_lag_deg'] < 90
     assert 0.6 < v['figure_of_merit'] < 0.8
@@ -27,33 +21,33 @@ def test_articulated_rotor_matches_textbook_values():
 
 
 def test_flap_spring_and_teetering():
-    base = helicopter.analyse(uh60_like(), {'rpm': 258, 'blade_mass_kg': 116}, 7500)
-    stiff = helicopter.analyse(uh60_like(), {'rpm': 258, 'blade_mass_kg': 116, 'flap_spring_nm_per_rad': 2e5}, 7500)
+    base = helicopter.analyse(reference_rotor(), {'rpm': RPM, 'blade_mass_kg': BLADE_KG}, MASS_KG)
+    stiff = helicopter.analyse(reference_rotor(), {'rpm': RPM, 'blade_mass_kg': BLADE_KG, 'flap_spring_nm_per_rad': 2e5}, MASS_KG)
     assert stiff['values']['flap_frequency_per_rev'] > base['values']['flap_frequency_per_rev']
     assert stiff['values']['hub_stiffness_nm_per_rad'] > base['values']['hub_stiffness_nm_per_rad']
-    two = {**uh60_like(), 'blades': 2}
-    teeter = helicopter.analyse(two, {'rpm': 258, 'blade_mass_kg': 116, 'hub_type': 'teetering', 'precone_deg': 2.5}, 3000)
+    two = {**reference_rotor(), 'blades': 2}
+    teeter = helicopter.analyse(two, {'rpm': RPM, 'blade_mass_kg': BLADE_KG, 'hub_type': 'teetering', 'precone_deg': 2.5}, 3000)
     assert teeter['values']['flap_frequency_per_rev'] == pytest.approx(1.0)
     assert teeter['values']['coning_deg'] == pytest.approx(2.5)
     assert teeter['values']['flap_phase_lag_deg'] == pytest.approx(90.0)
     with pytest.raises(helicopter.HelicopterError):
-        helicopter.analyse(uh60_like(), {'hub_type': 'teetering'}, 3000)
+        helicopter.analyse(reference_rotor(), {'hub_type': 'teetering'}, 3000)
 
 
 def test_layouts_and_ground_resonance():
-    coax = helicopter.analyse(uh60_like(), {'rpm': 258, 'blade_mass_kg': 116}, 7500, 'coaxial')
+    coax = helicopter.analyse(reference_rotor(), {'rpm': RPM, 'blade_mass_kg': BLADE_KG}, MASS_KG, 'coaxial')
     assert coax['tail'] is None
-    far = helicopter.analyse(uh60_like(), {'rpm': 258, 'blade_mass_kg': 116, 'tandem': {'separation_m': 2.1 * R}}, 7500, 'tandem')
-    close = helicopter.analyse(uh60_like(), {'rpm': 258, 'blade_mass_kg': 116, 'tandem': {'separation_m': 1.2 * R}}, 7500, 'tandem')
+    far = helicopter.analyse(reference_rotor(), {'rpm': RPM, 'blade_mass_kg': BLADE_KG, 'tandem': {'separation_m': 2.1 * R}}, MASS_KG, 'tandem')
+    close = helicopter.analyse(reference_rotor(), {'rpm': RPM, 'blade_mass_kg': BLADE_KG, 'tandem': {'separation_m': 1.2 * R}}, MASS_KG, 'tandem')
     assert close['values']['hover_power_w'] > far['values']['hover_power_w']
-    soft = helicopter.analyse(uh60_like(), {'rpm': 258, 'blade_mass_kg': 116, 'support': {'body_frequency_hz': 2.0}}, 7500)
+    soft = helicopter.analyse(reference_rotor(), {'rpm': RPM, 'blade_mass_kg': BLADE_KG, 'support': {'body_frequency_hz': 2.0}}, MASS_KG)
     assert soft['values']['lag_frequency_per_rev'] < 1
     assert any('Ground resonance' in n for n in soft['notes'])
 
 
 def test_swashplate_mixing_and_flybar():
-    out = helicopter.analyse(uh60_like(), {'rpm': 258, 'blade_mass_kg': 116, 'control_phase_deg': 0.0,
-                                           'flybar': {'enabled': True}}, 7500)
+    out = helicopter.analyse(reference_rotor(), {'rpm': RPM, 'blade_mass_kg': BLADE_KG, 'control_phase_deg': 0.0,
+                                           'flybar': {'enabled': True}}, MASS_KG)
     assert [m['azimuth_deg'] for m in out['mixing']] == [0.0, 120.0, 240.0]
     assert out['mixing'][0]['longitudinal'] == pytest.approx(1.0)
     assert any('cross-couple' in n for n in out['notes'])
@@ -71,15 +65,15 @@ def test_drone_rotor_head_action():
     assert out['values']['layout'] == 'single' and out['tail'] is not None and out['flapping']
 
 
-UH60_HEAD = {'rpm': 258, 'flap_hinge_offset_pct': 4.66, 'blade_mass_kg': 116, 'collective_max_deg': 20, 'cyclic_max_deg': 12}
+REF_HEAD = {'rpm': RPM, 'flap_hinge_offset_pct': FLAP_HINGE_PCT, 'blade_mass_kg': BLADE_KG, 'collective_max_deg': 20, 'cyclic_max_deg': 12}
 SPEEDS = [10.0 * k for k in range(9)]   # 0–80 m/s, μ up to 0.36
 
 
 def test_forward_trim_power_bucket_and_controls():
-    out = helicopter.trim_forward(uh60_like(), UH60_HEAD, 7500, 'single', 2.3, 1.225, SPEEDS)
+    out = helicopter.trim_forward(reference_rotor(), REF_HEAD, MASS_KG, 'single', 2.3, 1.225, SPEEDS)
     rows = out['rows']
     hover = rows[0]
-    base = helicopter.analyse(uh60_like(), UH60_HEAD, 7500, 'single')
+    base = helicopter.analyse(reference_rotor(), REF_HEAD, MASS_KG, 'single')
     # hover row is the hover trim of analyse(): same collective and the same total power (main + tail)
     assert hover['collective_deg'] == pytest.approx(base['values']['collective_hover_deg'], abs=1e-9)
     assert hover['power_w'] == pytest.approx(base['values']['hover_power_w'], rel=1e-6)
@@ -103,7 +97,7 @@ def test_forward_trim_power_bucket_and_controls():
     assert all(r['cyclic_lat_deg'] > 0 for r in rows[1:])                 # against the coning (towards the retreating side)
     # tip-path plane tilt balances the drag: tan α = D / W
     r60 = rows[6]
-    assert math.tan(math.radians(r60['tilt_deg'])) == pytest.approx(0.5 * 1.225 * 60**2 * 2.3 / (7500 * helicopter.G), rel=1e-9)
+    assert math.tan(math.radians(r60['tilt_deg'])) == pytest.approx(0.5 * 1.225 * 60**2 * 2.3 / (MASS_KG * helicopter.G), rel=1e-9)
     # flapping held at hover cyclic equals the trim cyclic for ν_β ≈ 1 (equivalence of flapping and feathering)
     assert r60['a1_deg'] == pytest.approx(r60['cyclic_long_deg'], rel=0.25)
     # the tail rotor share drops from hover to the bucket
@@ -112,8 +106,8 @@ def test_forward_trim_power_bucket_and_controls():
 
 
 def test_forward_coaxial_and_tandem_factors():
-    single = helicopter.trim_forward(uh60_like(), UH60_HEAD, 7500, 'single', 2.3, 1.225, [40.0])['rows']
-    coax = helicopter.trim_forward(uh60_like(), UH60_HEAD, 7500, 'coaxial', 2.3, 1.225, [40.0])
+    single = helicopter.trim_forward(reference_rotor(), REF_HEAD, MASS_KG, 'single', 2.3, 1.225, [40.0])['rows']
+    coax = helicopter.trim_forward(reference_rotor(), REF_HEAD, MASS_KG, 'coaxial', 2.3, 1.225, [40.0])
     assert coax['interference'] == pytest.approx(helicopter.COAXIAL_INTERFERENCE)
     for row in coax['rows']:
         assert row['tail_power_w'] == 0.0
@@ -121,8 +115,8 @@ def test_forward_coaxial_and_tandem_factors():
         ideal = 2 * helicopter.KAPPA * row['thrust_per_rotor_n'] * row['induced_velocity_m_s']
         assert row['induced_power_w'] == pytest.approx(helicopter.COAXIAL_INTERFERENCE * ideal, rel=1e-9)
     assert coax['rows'][0]['induced_power_w'] < single[0]['induced_power_w']
-    close = helicopter.trim_forward(uh60_like(), {**UH60_HEAD, 'tandem': {'separation_m': 1.2 * R}}, 7500, 'tandem', 2.3, 1.225, [40.0])
-    far = helicopter.trim_forward(uh60_like(), {**UH60_HEAD, 'tandem': {'separation_m': 2.1 * R}}, 7500, 'tandem', 2.3, 1.225, [40.0])
+    close = helicopter.trim_forward(reference_rotor(), {**REF_HEAD, 'tandem': {'separation_m': 1.2 * R}}, MASS_KG, 'tandem', 2.3, 1.225, [40.0])
+    far = helicopter.trim_forward(reference_rotor(), {**REF_HEAD, 'tandem': {'separation_m': 2.1 * R}}, MASS_KG, 'tandem', 2.3, 1.225, [40.0])
     assert far['interference'] == pytest.approx(1.0) and close['interference'] > 1.05
     for a, b in zip(close['rows'], far['rows']):
         assert a['induced_power_w'] == pytest.approx(close['interference'] * b['induced_power_w'], rel=1e-9)
@@ -130,13 +124,13 @@ def test_forward_coaxial_and_tandem_factors():
 
 
 def test_forward_limits_and_retreating_blade():
-    tight = helicopter.trim_forward(uh60_like(), {**UH60_HEAD, 'cyclic_max_deg': 3.0}, 7500, 'single', 2.3, 1.225, SPEEDS)['rows']
+    tight = helicopter.trim_forward(reference_rotor(), {**REF_HEAD, 'cyclic_max_deg': 3.0}, MASS_KG, 'single', 2.3, 1.225, SPEEDS)['rows']
     assert not tight[0]['limits'] and 'cyclic' in tight[-1]['limits']
-    rows = helicopter.trim_forward(uh60_like(), UH60_HEAD, 7500, 'single', 2.3, 1.225, SPEEDS)['rows']
+    rows = helicopter.trim_forward(reference_rotor(), REF_HEAD, MASS_KG, 'single', 2.3, 1.225, SPEEDS)['rows']
     assert rows[-1]['retreating_tip_aoa_deg'] > rows[0]['retreating_tip_aoa_deg']
     assert rows[-1]['reverse_flow_pct'] == pytest.approx(rows[-1]['mu']**2 / 4 * 100)
     with pytest.raises(helicopter.HelicopterError):
-        helicopter.trim_forward(uh60_like(), UH60_HEAD, 7500, 'single', 2.3, 1.225, [-1.0])
+        helicopter.trim_forward(reference_rotor(), REF_HEAD, MASS_KG, 'single', 2.3, 1.225, [-1.0])
 
 
 def test_drone_rotor_head_forward_performance():

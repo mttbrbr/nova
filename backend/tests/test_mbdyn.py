@@ -28,9 +28,9 @@ from nova.blocks import rotorcraft
 from nova.blocks.catalog import BLOCKS
 from nova.infrastructure import library
 from nova.physics import helicopter, mbdyn_case
+from tests.reference_rotor import BLADE_KG, FLAP_HINGE_PCT, MASS_KG, RPM, R, reference_rotor
 
 FIXTURES = Path(__file__).parent / 'fixtures' / 'mbdyn'
-R = 8.18
 FR = 0.7
 FIXTURE_ROTOR = {'radius_m': FR, 'blades': 3,
                  'stations': [{'radius_m': float(x), 'chord_m': 0.06, 'twist_deg': -10 * (x / FR - 0.75)} for x in np.linspace(0.15 * FR, FR, 8)]}
@@ -40,12 +40,9 @@ FIXTURE_OPTIONS = {'cyclic': dict(case='cyclic', revolutions=3, steps_per_revolu
                    'ground_resonance': dict(case='ground_resonance', revolutions=40, steps_per_revolution=24, segments=2, gauss_points=3)}
 
 
-def uh60_like(blades=4):
-    r = np.linspace(0.15 * R, R, 20)
-    return {'radius_m': R, 'blades': blades, 'stations': [{'radius_m': x, 'chord_m': 0.53, 'twist_deg': -18 * (x / R - 0.75)} for x in r]}
 
 
-HEAD = {'rpm': 258, 'flap_hinge_offset_pct': 4.66, 'blade_mass_kg': 116}
+HEAD = {'rpm': RPM, 'flap_hinge_offset_pct': FLAP_HINGE_PCT, 'blade_mass_kg': BLADE_KG}
 
 
 def control_count(text, key):
@@ -54,9 +51,9 @@ def control_count(text, key):
 
 # ---------------------------------------------------------------- case writing
 def test_hover_deck_structure_and_numbers(tmp_path):
-    info = mbdyn_case.write(tmp_path, uh60_like(), HEAD, 7500, 'single')
+    info = mbdyn_case.write(tmp_path, reference_rotor(), HEAD, MASS_KG, 'single')
     deck = (tmp_path / 'rotor.mbd').read_text()
-    closed = helicopter.analyse(uh60_like(), HEAD, 7500)['values']
+    closed = helicopter.analyse(reference_rotor(), HEAD, MASS_KG)['values']
     # the control-data counts match the cards
     assert control_count(deck, 'structural nodes') == len(re.findall(r'^\tstructural: ', deck, re.M)) == 1 + 1 + 4 * 3
     assert control_count(deck, 'joints') == len(re.findall(r'^\tjoint: ', deck, re.M)) == 2 + 4 * 3
@@ -64,11 +61,11 @@ def test_hover_deck_structure_and_numbers(tmp_path):
     assert control_count(deck, 'aerodynamic elements') == len(re.findall(r'^\taerodynamic body: ', deck, re.M)) == 4 * 4
     assert 'induced velocity: 1, rotor, 1, 1000, induced velocity, uniform' in deck
     # rotor speed, blade mass, the hinges at the offsets, the trimmed collective in the pitch drive
-    omega = 258 * math.pi / 30
+    omega = RPM * math.pi / 30
     assert f'const, {omega:.10g};' in deck
-    assert re.search(r'body: 1109, 1109, 116, ', deck)
+    assert re.search(rf'body: 1109, 1109, {BLADE_KG:.10g}, ', deck)
     flap = re.search(r'structural: 1101, static, ([-\d.e]+), ([-\d.e]+), ([-\d.e]+),', deck)
-    assert float(flap[1]) == pytest.approx(0.0466 * R)
+    assert float(flap[1]) == pytest.approx(FLAP_HINGE_PCT / 100 * R)
     lag = re.search(r'structural: 1102, static, ([-\d.e]+),', deck)
     assert float(lag[1]) == pytest.approx(0.06 * R)
     assert f'"{math.radians(closed["collective_hover_deg"]):.10g} + ' in deck
@@ -96,28 +93,28 @@ def test_airfoil_table_is_the_closed_form_polar():
 
 
 def test_layouts_hubs_and_options(tmp_path):
-    teeter = mbdyn_case.write(tmp_path / 't', uh60_like(2), {**HEAD, 'hub_type': 'teetering', 'precone_deg': 2.5}, 3000)
+    teeter = mbdyn_case.write(tmp_path / 't', reference_rotor(2), {**HEAD, 'hub_type': 'teetering', 'precone_deg': 2.5}, 3000)
     deck = (tmp_path / 't' / 'rotor.mbd').read_text()
     assert teeter['main']['labels']['rotors'][0]['teeter'] == 1001
     assert 'joint: 1001, revolute hinge' in deck and 'deformable hinge' not in deck
     assert all(b['lag'] is None and b['flap'] is None for b in teeter['main']['labels']['rotors'][0]['blades'])
-    coax = mbdyn_case.write(tmp_path / 'c', uh60_like(), {**HEAD, 'coaxial': {'spacing_m': 1.0}}, 7500, 'coaxial')
+    coax = mbdyn_case.write(tmp_path / 'c', reference_rotor(), {**HEAD, 'coaxial': {'spacing_m': 1.0}}, MASS_KG, 'coaxial')
     deck = (tmp_path / 'c' / 'rotor.mbd').read_text()
-    omega = 258 * math.pi / 30
+    omega = RPM * math.pi / 30
     assert f'const, {omega:.10g};' in deck and f'const, {-omega:.10g};' in deck
     assert [r['centre_m'][2] for r in coax['main']['labels']['rotors']] == [0.5, -0.5]
     assert control_count(deck, 'induced velocity elements') == 2
-    tandem = mbdyn_case.write(tmp_path / 'd', uh60_like(), {**HEAD, 'tandem': {'separation_m': 14.0}}, 7500, 'tandem')
+    tandem = mbdyn_case.write(tmp_path / 'd', reference_rotor(), {**HEAD, 'tandem': {'separation_m': 14.0}}, MASS_KG, 'tandem')
     assert [r['centre_m'][0] for r in tandem['main']['labels']['rotors']] == [-7.0, 7.0]
     # springs, damper and pitch–flap coupling
-    mbdyn_case.write(tmp_path / 'h', uh60_like(), {**HEAD, 'hub_type': 'hingeless', 'flap_spring_nm_per_rad': 2e5, 'lag_spring_nm_per_rad': 5e5,
-                                                   'lag_damper_nms_per_rad': 4e4, 'delta3_deg': 30}, 7500, case='cyclic', cyclic_deg=(1.0, 0.0))
+    mbdyn_case.write(tmp_path / 'h', reference_rotor(), {**HEAD, 'hub_type': 'hingeless', 'flap_spring_nm_per_rad': 2e5, 'lag_spring_nm_per_rad': 5e5,
+                                                   'lag_damper_nms_per_rad': 4e4, 'delta3_deg': 30}, MASS_KG, case='cyclic', cyclic_deg=(1.0, 0.0))
     deck = (tmp_path / 'h' / 'rotor.mbd').read_text()
     assert 'joint: 1111, deformable hinge' in deck and 'diag, 0., 0., 200000, diag, 0., 0., 0;' in deck
     assert 'diag, 0., 0., 500000, diag, 0., 0., 40000;' in deck
     assert f'element, 1101, joint, string, "rz", linear, 0., {-math.tan(math.radians(30)):.10g}' in deck
     # ground resonance: the body on springs and the push
-    gr = mbdyn_case.write(tmp_path / 'g', uh60_like(), {**HEAD, 'support': {'body_frequency_hz': 2.0, 'body_damping_ratio': 0.05}}, 7500,
+    gr = mbdyn_case.write(tmp_path / 'g', reference_rotor(), {**HEAD, 'support': {'body_frequency_hz': 2.0, 'body_damping_ratio': 0.05}}, MASS_KG,
                           case='ground_resonance')
     deck = (tmp_path / 'g' / 'rotor.mbd').read_text()
     support = gr['main']['labels']['support']
@@ -155,22 +152,22 @@ def test_small_fast_rotor_tolerances_follow_the_blade_loads(tmp_path):
     assert float(re.search(r'derivatives tolerance: ([\d.e+-]+);', deck)[1]) == pytest.approx(1e-2 * centrifugal)
     assert float(re.search(r'\ttolerance: ([\d.e+-]+);', deck)[1]) == pytest.approx(1e-6 * centrifugal)
     # the full-size rotor keeps the same rule
-    big = mbdyn_case.write(tmp_path / 'big', uh60_like(), HEAD, 7500)
-    assert big['load_scale_n'] == pytest.approx(116 * (258 * math.pi / 30)**2 * (0.0466 * R + R) / 2)
+    big = mbdyn_case.write(tmp_path / 'big', reference_rotor(), HEAD, MASS_KG)
+    assert big['load_scale_n'] == pytest.approx(BLADE_KG * (RPM * math.pi / 30)**2 * (FLAP_HINGE_PCT / 100 * R + R) / 2)
 
 
 def test_invalid_cases(tmp_path):
     with pytest.raises(mbdyn_case.MBDynCaseError, match='body'):
-        mbdyn_case.write(tmp_path, uh60_like(), HEAD, 7500, case='ground_resonance')
+        mbdyn_case.write(tmp_path, reference_rotor(), HEAD, MASS_KG, case='ground_resonance')
     with pytest.raises(mbdyn_case.MBDynCaseError, match='lag hinge'):
-        mbdyn_case.write(tmp_path, uh60_like(2), {**HEAD, 'hub_type': 'teetering', 'support': {'body_frequency_hz': 2.0}}, 3000,
+        mbdyn_case.write(tmp_path, reference_rotor(2), {**HEAD, 'hub_type': 'teetering', 'support': {'body_frequency_hz': 2.0}}, 3000,
                          case='ground_resonance')
     with pytest.raises(mbdyn_case.MBDynCaseError):
-        mbdyn_case.write(tmp_path, uh60_like(), HEAD, 7500, case='autorotation')
+        mbdyn_case.write(tmp_path, reference_rotor(), HEAD, MASS_KG, case='autorotation')
     with pytest.raises(mbdyn_case.MBDynCaseError):
-        mbdyn_case.write(tmp_path, uh60_like(), HEAD, 7500, steps_per_revolution=10)
+        mbdyn_case.write(tmp_path, reference_rotor(), HEAD, MASS_KG, steps_per_revolution=10)
     with pytest.raises(mbdyn_case.MBDynCaseError):
-        mbdyn_case.write(tmp_path, uh60_like(), {'hub_type': 'teetering'}, 7500)
+        mbdyn_case.write(tmp_path, reference_rotor(), {'hub_type': 'teetering'}, MASS_KG)
 
 
 # ---------------------------------------------------------------- output reading (fixtures from real runs)
@@ -309,7 +306,7 @@ def test_block_and_drone_action(integration_db):
 def test_real_mbdyn_hover_matches_the_closed_form(tmp_path):
     exe = Path(os.environ['NOVA_MBDYN'])
     source = tmp_path / 'case'
-    info = mbdyn_case.write(source, uh60_like(), HEAD, 7500, 'single')
+    info = mbdyn_case.write(source, reference_rotor(), HEAD, MASS_KG, 'single')
     output = execute_adapter(MBDynAdapter(), AdapterConfiguration(exe), {'case_directory': str(source), 'case': 'hover'}, tmp_path / 'runs')
     out = mbdyn_case.results_from_texts(output['data']['texts'], json.loads(output['data']['info']))
     closed = info['closed_form']
@@ -318,7 +315,7 @@ def test_real_mbdyn_hover_matches_the_closed_form(tmp_path):
     assert out['flap_frequency_per_rev'] == pytest.approx(closed['flap_frequency_per_rev'], rel=0.01)
     assert out['lag_frequency_per_rev'] == pytest.approx(closed['lag_frequency_per_rev'], rel=0.05)
     # power against the closed form without the induced-power factor (MBDyn's momentum inflow has κ = 1)
-    omega = 258 * math.pi / 30
+    omega = RPM * math.pi / 30
     induced = closed['thrust_per_rotor_n'] * math.sqrt(closed['thrust_per_rotor_n'] / (2 * 1.225 * math.pi * R**2))
     ideal = closed['main_rotor_torque_nm'] * omega - (helicopter.KAPPA - 1) * induced
     assert out['power_w'] == pytest.approx(ideal, rel=0.05)
@@ -344,11 +341,11 @@ def test_real_mbdyn_small_fast_rotor_runs(tmp_path):
 def test_real_mbdyn_coaxial_rotors_share_the_weight():
     with tempfile.TemporaryDirectory() as tmp:
         source = Path(tmp) / 'case'
-        mbdyn_case.write(source, uh60_like(), HEAD, 7500, 'coaxial', revolutions=4)
+        mbdyn_case.write(source, reference_rotor(), HEAD, MASS_KG, 'coaxial', revolutions=4)
         output = execute_adapter(MBDynAdapter(), AdapterConfiguration(Path(os.environ['NOVA_MBDYN'])),
                                  {'case_directory': str(source), 'case': 'hover'}, Path(tmp) / 'runs')
         out = mbdyn_case.results_from_texts(output['data']['texts'], json.loads(output['data']['info']))
         upper, lower = out['rotors']
         assert upper['thrust_n'] == pytest.approx(lower['thrust_n'], rel=1e-3)
         assert upper['torque_nm'] == pytest.approx(lower['torque_nm'], rel=1e-3)
-        assert out['thrust_total_n'] == pytest.approx(7500 * helicopter.G, rel=0.03)
+        assert out['thrust_total_n'] == pytest.approx(MASS_KG * helicopter.G, rel=0.03)
