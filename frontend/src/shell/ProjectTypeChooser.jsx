@@ -40,8 +40,8 @@ export default function ProjectTypeChooser({ initial = 'propeller', onCancel, on
     return () => document.removeEventListener('keydown', onKey);
   }, []);
 
-  return createPortal(<div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/70 p-6" onMouseDown={(event) => { if (event.target === event.currentTarget) onCancel(); }}>
-    <div ref={dialog} role="dialog" aria-modal="true" aria-labelledby="project-type-title" className="flex w-[960px] max-w-full flex-col gap-5 rounded-xl border border-nv-edge bg-nv-panel p-6 shadow-2xl shadow-black/50">
+  return createPortal(<div className="nv-backdrop fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/70 p-6" onMouseDown={(event) => { if (event.target === event.currentTarget) onCancel(); }}>
+    <div ref={dialog} role="dialog" aria-modal="true" aria-labelledby="project-type-title" className="nv-dialog flex w-[960px] max-w-full flex-col gap-5 rounded-xl border border-nv-edge bg-nv-panel p-6 shadow-2xl shadow-black/50">
       <div>
         <h2 id="project-type-title" className="m-0 text-lg font-semibold text-nv-ink-strong">What are you designing?</h2>
         <p className="m-0 mt-1 text-[13px] text-nv-muted">Every project has the same sections in the same order — System · Rotor · Power · Structure ·

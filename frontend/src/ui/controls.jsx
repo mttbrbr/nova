@@ -16,6 +16,30 @@ export function Button({ variant = 'secondary', className = '', ...props }) {
   return <button type="button" className={buttonClass(variant, className)} {...props} />;
 }
 
+// Horizontal tabs whose underline slides to the chosen tab. items: [id, label, count?]; a null count shows nothing.
+export function Tabs({ label, items, value, onChange, className = '', size = 'md' }) {
+  const list = useRef(null);
+  const [bar, setBar] = useState(null);
+  useLayoutEffect(() => {
+    const place = () => {
+      const tab = list.current?.querySelector(`[data-tab-id="${CSS.escape(String(value))}"]`);
+      setBar(tab ? { left: tab.offsetLeft, width: tab.offsetWidth } : null);
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    if (list.current) observer.observe(list.current);
+    return () => observer.disconnect();
+  }, [value, items.length]);
+  const height = size === 'lg' ? 'h-14' : 'h-10';
+  return <div ref={list} role="tablist" aria-label={label} className={`relative flex items-stretch gap-1 ${className}`}>
+    {items.map(([id, name, count]) => <button key={id} type="button" role="tab" data-tab-id={id} aria-selected={value === id} onClick={() => onChange(id)}
+      className={`nv-ease inline-flex ${height} items-center gap-2 px-3 text-[13.5px] ${value === id ? 'text-nv-ink-strong' : 'text-nv-muted hover:text-nv-ink'}`}>
+      {name}{count != null && <span className="font-mono text-xs text-nv-muted">{count}</span>}</button>)}
+    {bar && <span aria-hidden="true" className="pointer-events-none absolute bottom-0 h-0.5 rounded-full bg-nv-accent transition-[left,width] duration-300 ease-[cubic-bezier(.2,.8,.2,1)]"
+      style={{ left: bar.left, width: bar.width }} />}
+  </div>;
+}
+
 // Icon-only control: the visually hidden label is the accessible name and the
 // tooltip repeats it with the keyboard shortcut, so nothing relies on hover alone.
 export function IconButton({ label, shortcut, icon: Icon, active = false, tooltipSide = 'bottom', className = '', badge = false, children, ...props }) {
@@ -147,7 +171,7 @@ export function Popover({ label, trigger, children, align = 'left', width = 'w-7
   return <div ref={root} className="relative">
     {trigger({ ref: button, open, toggle: () => setOpen(!open), label })}
     {open && <div ref={panel} role="dialog" aria-label={panelLabel || label} style={shift ? { transform: `translateX(${shift}px)` } : undefined}
-      className={`absolute top-full z-40 mt-2 max-h-[calc(100vh-80px)] overflow-y-auto rounded-xl border border-nv-edge bg-nv-hover shadow-2xl shadow-black/60 ${align === 'right' ? 'right-0' : 'left-0'} ${width} max-w-[calc(100vw-24px)]`}>
+      className={`nv-pop absolute top-full z-40 mt-2 max-h-[calc(100vh-80px)] overflow-y-auto rounded-xl border border-nv-edge bg-nv-hover shadow-2xl shadow-black/60 ${align === 'right' ? 'right-0' : 'left-0'} ${width} max-w-[calc(100vw-24px)]`}>
       {typeof children === 'function' ? children(() => setOpen(false)) : children}
     </div>}
   </div>;

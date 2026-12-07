@@ -93,8 +93,8 @@ export default function ProjectPicker({ project, draftName, typeLabel, locked, o
       {typeLabel && <span className="shrink-0 text-xs text-nv-muted">{typeLabel}</span>}
       <ChevronDown size={14} aria-hidden="true" className="shrink-0 text-nv-muted" />
     </button>
-    {open && <div className="fixed inset-0 z-50 bg-black/55" onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}>
-      <div role="dialog" aria-modal="true" aria-label="Open project" className="mx-auto mt-[72px] w-[min(680px,calc(100vw-24px))] overflow-hidden rounded-[14px] border border-nv-edge bg-nv-raised shadow-2xl shadow-black/70">
+    {open && <div className="nv-backdrop fixed inset-0 z-50 bg-black/55" onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}>
+      <div role="dialog" aria-modal="true" aria-label="Open project" className="nv-dialog mx-auto mt-[72px] w-[min(680px,calc(100vw-24px))] overflow-hidden rounded-[14px] border border-nv-edge bg-nv-raised shadow-2xl shadow-black/70">
         <div className="flex items-center gap-2.5 border-b border-nv-edge px-4 py-3.5">
           <Search size={18} className="text-nv-muted" aria-hidden="true" />
           <input ref={input} role="combobox" aria-expanded="true" aria-controls={listbox} aria-activedescendant={items[active] ? `${listbox}-${active}` : undefined}

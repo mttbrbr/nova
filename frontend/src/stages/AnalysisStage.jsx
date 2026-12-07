@@ -8,7 +8,7 @@ import UpstreamWake from './UpstreamWake.jsx';
 
 const fidelityTone = (fidelity) => fidelity === 'experimental' ? 'text-nv-warn-ink' : fidelity === 'preliminary' ? 'text-nv-accent-soft' : 'text-nv-reference';
 
-export function PolarCharts({ points, title, detail, demonstration }) {
+export function PolarCharts({ points, title, detail, demonstration, chips = false, polar = false }) {
   const sets = useMemo(() => [...new Set((points || []).map((p) => Number(p.reynolds)))].sort((a, b) => a - b), [points]);
   const [chosen, setChosen] = useState(null);
   const reynolds = sets.includes(chosen) ? chosen : sets[Math.floor(sets.length / 2)];
@@ -16,17 +16,25 @@ export function PolarCharts({ points, title, detail, demonstration }) {
   const alphas = rows.map((row) => Number(row.alpha_deg));
   const domain = alphas.length ? [Math.min(...alphas), Math.max(...alphas)] : [0, 1];
   const ticks = alphas.length ? [domain[0], Number(((domain[0] + domain[1]) / 2).toFixed(1)), domain[1]] : [0, 1];
+  const cds = rows.map((row) => Number(row.cd));
+  const cdDomain = cds.length ? [0, Math.max(...cds) * 1.05] : [0, 1];
   return <section aria-labelledby="polar-title">
-    <div className="mb-4 flex flex-wrap items-baseline justify-between gap-3">
+    <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
       <h2 id="polar-title" className="m-0 text-[15px] font-semibold">{title} {detail && <span className="font-normal text-nv-muted">· {detail}</span>}</h2>
-      {sets.length > 1 && <div className="w-44"><SelectField inline ariaLabel="Reynolds number shown" value={reynolds} onChange={(v) => setChosen(Number(v))} options={sets.map((re) => [re, `Re ${formatValue(re)}`])} /></div>}
+      {sets.length > 1 && (chips
+        ? <div role="group" aria-label="Reynolds number shown" className="flex flex-wrap items-center gap-1.5"><span className="mr-1 text-[12.5px] text-nv-muted">Reynolds</span>
+          {sets.map((re) => <button key={re} type="button" aria-pressed={re === reynolds} onClick={() => setChosen(re)}
+            className={`nv-ease h-7 rounded-full border px-2.5 font-mono text-[12px] ${re === reynolds ? 'border-nv-accent text-nv-ink-strong' : 'border-nv-edge text-nv-reference hover:bg-nv-hover'}`}>{formatValue(re / 1000, 3)} k</button>)}</div>
+        : <div className="w-44"><SelectField inline ariaLabel="Reynolds number shown" value={reynolds} onChange={(v) => setChosen(Number(v))} options={sets.map((re) => [re, `Re ${formatValue(re)}`])} /></div>)}
     </div>
     {demonstration && <div className="mb-4"><Notice>Synthetic demonstration polars, not measurements.</Notice></div>}
-    <div className="grid gap-8 lg:grid-cols-2">
+    <div className={`grid gap-8 ${polar ? 'lg:grid-cols-2 wide:grid-cols-3' : 'lg:grid-cols-2'}`}>
       <LineChart title="Lift" unit="Cl" xDomain={domain} xTicks={ticks} xLabel="α °" empty="Select or import polars to preview them."
         series={[{ id: 'cl', color: '#FF8533', points: rows.map((r) => ({ x: Number(r.alpha_deg), y: Number(r.cl) })) }]} />
       <LineChart title="Drag" unit="Cd" xDomain={domain} xTicks={ticks} xLabel="α °" digits={3} empty="Select or import polars to preview them."
         series={[{ id: 'cd', color: '#4CC9F0', points: rows.map((r) => ({ x: Number(r.alpha_deg), y: Number(r.cd) })) }]} />
+      {polar && <LineChart title="Polar" unit="Cl over Cd" xDomain={cdDomain} xTicks={[0, Number((cdDomain[1] / 2).toFixed(3)), Number(cdDomain[1].toFixed(3))]} xLabel="Cd"
+        empty="Select or import polars to preview them." series={[{ id: 'polar', color: '#C4CAD2', points: rows.map((r) => ({ x: Number(r.cd), y: Number(r.cl) })) }]} />}
     </div>
   </section>;
 }

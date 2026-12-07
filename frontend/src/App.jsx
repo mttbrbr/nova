@@ -22,7 +22,7 @@ import BlockWorkflows from './workspaces/BlockWorkflows.jsx';
 import ComparisonsWorkspace from './workspaces/ComparisonsWorkspace.jsx';
 import VersionsOverview from './workspaces/VersionsOverview.jsx';
 import RotorSweep from './stages/RotorSweep.jsx';
-import { Button, Notice } from './ui/controls.jsx';
+import { Button, Notice, Tabs } from './ui/controls.jsx';
 import { request as backendRequest } from './backend.js';
 import useExecutionMonitor from './useExecutionMonitor.js';
 import AppHeader, { stages } from './shell/AppHeader.jsx';
@@ -122,6 +122,7 @@ function App() {
   const [compareModels, setCompareModels] = useState([]);
   const [selectedAirfoil, setSelectedAirfoil] = useState('NACA 4412');
   const [airfoilDetail, setAirfoilDetail] = useState(null);
+  const [airfoilRows, setAirfoilRows] = useState([]);
   const [airfoilForm, setAirfoilForm] = useState({ name: '', family: 'custom', source: 'user', notes: '' });
   const [airfoilEdit, setAirfoilEdit] = useState({ family: '', source: '', notes: '' });
   const [busy, setBusy] = useState(false);
@@ -213,7 +214,7 @@ function App() {
   };
   const refresh = () => fetch(api('/propellers')).then((r) => r.ok ? r.json() : []).then(setProjects).catch(() => {});
   const refreshAirfoils = () => fetch(api('/airfoils')).then((r) => r.json()).then((rows) => {
-    setAirfoils(rows.map((row) => row.name));
+    setAirfoils(rows.map((row) => row.name)); setAirfoilRows(rows);
     const available = rows.filter((row) => row.has_coordinates).map((row) => row.name);
     setCoordinateAirfoils(available);
     setBezierProfileAssignments((current) => bezier.chord_points.map((_, index) =>
@@ -434,6 +435,7 @@ function App() {
     const detail = await response.json();
     setAirfoils((current) => [...new Set([...current, detail.name])].sort());
     setSelectedAirfoil(detail.name); setAirfoilForm({ name: '', family: 'custom', source: 'user', notes: '' });
+    await refreshAirfoils();
   });
   const updateAirfoil = () => run(async () => {
     const response = await fetch(api(`/airfoils/${encodeURIComponent(selectedAirfoil)}`), {
@@ -443,6 +445,7 @@ function App() {
     if (!response.ok) throw new Error('Airfoil update failed');
     const updated = await response.json();
     setAirfoilDetail((current) => ({ ...current, ...updated }));
+    await refreshAirfoils();
   });
   const deleteAirfoil = () => run(async () => {
     const response = await fetch(api(`/airfoils/${encodeURIComponent(selectedAirfoil)}`), { method: 'DELETE' });
@@ -713,11 +716,9 @@ function App() {
     : <DesignSheet sections={sections} active={phase} onSection={onSection} targetRef={sheetRef} runCard={runCard} />;
   // Comparisons: the versions of the open project side by side (overview), or runs of any projects overlaid
   else if (phase === 'comparisons') body = <div className="flex min-h-0 flex-1 flex-col">
-    <div role="tablist" aria-label="Comparison kind" className="flex shrink-0 gap-1 border-b border-nv-line px-6 pt-3">
-      {[['versions', 'Versions of this project'], ['runs', 'Runs across projects']].map(([id, label]) => <button key={id} type="button" role="tab"
-        aria-selected={comparisonView === id} onClick={() => setComparisonView(id)}
-        className={`-mb-px border-b-2 px-3 pb-2.5 text-[13px] ${comparisonView === id ? 'border-nv-accent text-nv-ink-strong' : 'border-transparent text-nv-muted hover:text-nv-ink'}`}>{label}</button>)}
-    </div>
+    <Tabs label="Comparison kind" className="shrink-0 border-b border-nv-line px-6 pt-1" value={comparisonView} onChange={setComparisonView}
+      items={[['versions', 'Versions of this project'], ['runs', 'Runs across projects']]} />
+    <div key={comparisonView} className="nv-fade flex min-h-0 flex-1 flex-col">
     {comparisonView === 'versions'
       ? <VersionsOverview projectId={activeProjectId} currentId={workspaceContext?.simulation?.id}
         onOpenCell={(simulationId, section) => run(async () => {
@@ -728,6 +729,7 @@ function App() {
         await workbench.current?.openProjectById(record.project_id, record.simulation_id);
         workbench.current?.openRun(record); go('results');
       })} />}
+    </div>
   </div>;
   // an external simulation (PyWake, OpenFAST) keeps its case editor in the Workflow section; the others use the block canvas
   else if (phase === 'workflow' && ['pywake', 'openfast'].includes(workspaceContext?.kind)) body = <div ref={slotRef('graph')} className="flex min-h-0 flex-1 flex-col overflow-auto" />;
@@ -752,11 +754,13 @@ function App() {
   else if (phase === 'integrations') body = <div className="min-h-0 flex-1 overflow-auto"><IntegrationsWorkspace activeExecution={externalExecution} onExecutionChange={trackExternalExecution} draft={integrationDraft} onDraftChange={setIntegrationDraft} /></div>;
   else body = <LibraryWorkspace l={{
     tab: libraryTab, setTab: setLibraryTab, methods: computationalMethods,
-    currentProjectId: activeProjectId, openProject: openSavedProject, compareProjects, deleteProjects, newProject,
+    currentProjectId: activeProjectId, currentSimulationId: workspaceContext?.simulation?.id, openProject: openSavedProject, compareProjects, deleteProjects, newProject,
+    resume: () => go('design'),
+    compareVersions: (id) => run(async () => { if (id !== activeProjectId) await workbench.current?.openProjectById(id); setComparisonView('versions'); go('comparisons'); }),
     exportProject: (row) => run(() => download(`/v2/projects/${row.id}/archive`, `${row.name}.nova`)),
     importProject: (file) => workbench.current?.importArchive(file),
     configure: (id) => { if (guidedCompatible) chooseModel(id); go('analysis'); },
-    airfoils, selectedAirfoil, setSelectedAirfoil, airfoilDetail, airfoilForm, setAirfoilForm, airfoilEdit, setAirfoilEdit,
+    airfoils, airfoilRows, selectedAirfoil, setSelectedAirfoil, airfoilDetail, airfoilForm, setAirfoilForm, airfoilEdit, setAirfoilEdit,
     importDat: importDatFile, createAirfoil, updateAirfoil, deleteAirfoil, busy,
     projects, selectedProject, open, remove, save, savedId, geometryCurrent,
     downloadStl: (item) => run(() => download(`/propellers/${item.id}/stl`, `${item.project_name}.stl`)),

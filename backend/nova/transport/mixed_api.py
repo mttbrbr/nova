@@ -12,8 +12,8 @@ from pydantic import Field
 
 import database
 from nova.adapters.registry import get as adapter_for
+from nova.application import model_catalog, rotor_simulations
 from nova.application import overview as overview_service
-from nova.application import rotor_simulations
 from nova.application.external import configuration as local_configuration
 from nova.application.simulation_cases import (
     freeze_case,
@@ -120,6 +120,14 @@ def project_index():
                      'studies': sum(1 for r in executed if r.get('study') or r.get('comparison')), 'last_result': last,
                      'last_run_state': native_runs[0]['state'] if native_runs else None})
     return rows
+
+
+@router.get('/models')
+def model_catalogue():
+    """Every physical model the sections use, with its maturity and reference (Library → Models)."""
+    # the native solvers, also served by /api/computational-methods
+    from inverse_design import list_methods
+    return model_catalog.catalogue(list_methods())
 
 
 @router.get('/projects/{project_id}/overview')

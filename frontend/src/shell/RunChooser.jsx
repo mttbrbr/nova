@@ -35,8 +35,8 @@ export default function RunChooser({ family, title, methods, vawtMethods, initia
   const blocked = Boolean(polarsMissing && selected.includes('bemt'));
   const confirm = () => { if (main && !blocked) onConfirm(ordered); };
 
-  return createPortal(<div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-6" onMouseDown={(event) => { if (event.target === event.currentTarget) onCancel(); }}>
-    <div ref={dialog} role="dialog" aria-modal="true" aria-labelledby="run-chooser-title" className="flex w-[560px] max-w-full flex-col gap-4 rounded-xl border border-nv-edge bg-nv-panel p-6 shadow-2xl shadow-black/50"
+  return createPortal(<div className="nv-backdrop fixed inset-0 z-50 grid place-items-center bg-black/70 p-6" onMouseDown={(event) => { if (event.target === event.currentTarget) onCancel(); }}>
+    <div ref={dialog} role="dialog" aria-modal="true" aria-labelledby="run-chooser-title" className="nv-dialog flex w-[560px] max-w-full flex-col gap-4 rounded-xl border border-nv-edge bg-nv-panel p-6 shadow-2xl shadow-black/50"
       onKeyDown={(event) => { if (event.key === 'Enter' && event.target.tagName !== 'BUTTON') { event.preventDefault(); confirm(); } }}>
       <div>
         <h2 id="run-chooser-title" className="m-0 text-[17px] font-semibold">Run {title}</h2>

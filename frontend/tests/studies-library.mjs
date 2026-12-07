@@ -90,6 +90,7 @@ try {
   await page.getByRole('navigation', { name: 'Workspaces' }).getByRole('button', { name: 'Library', exact: true }).click();
   await page.getByRole('textbox', { name: 'Search projects', exact: true }).fill(wide.project.name);
   await table.locator(`tr[data-project-id="${wide.project.id}"]`).click();
+  await page.getByRole('button', { name: 'Project actions', exact: true }).click();
   await page.getByRole('button', { name: 'Delete project…', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: `Delete “${wide.project.name}”?` });
   assert.equal(await dialog.getByRole('button', { name: 'Delete permanently', exact: true }).isEnabled(), false);

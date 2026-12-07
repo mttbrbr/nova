@@ -36,3 +36,32 @@ textarea {
     font-variant-numeric: tabular-nums;
   }
 }
+
+/* Motion: short and purposeful. Panels and dialogs arrive from where they are opened, content that replaces other
+   content fades in, lists settle in a light stagger. `translate`/`scale` (not `transform`) so an inline transform
+   (popover kept inside the window) is not overridden. Everything stops for prefers-reduced-motion. */
+@keyframes nv-pop { from { opacity: 0; translate: 0 -4px; scale: .98; } }
+@keyframes nv-fade { from { opacity: 0; } }
+@keyframes nv-rise { from { opacity: 0; translate: 0 6px; } }
+@keyframes nv-slide { from { opacity: 0; translate: 12px 0; } }
+@keyframes nv-dialog { from { opacity: 0; translate: 0 8px; scale: .97; } }
+@layer components {
+  .nv-pop { animation: nv-pop 140ms cubic-bezier(.2, .8, .2, 1); transform-origin: top; }
+  .nv-fade { animation: nv-fade 180ms ease-out; }
+  .nv-rise { animation: nv-rise 220ms cubic-bezier(.2, .8, .2, 1) both; }
+  .nv-slide { animation: nv-slide 220ms cubic-bezier(.2, .8, .2, 1); }
+  .nv-backdrop { animation: nv-fade 160ms ease-out; }
+  .nv-dialog { animation: nv-dialog 200ms cubic-bezier(.2, .8, .2, 1); }
+  .nv-stagger > * { animation: nv-rise 240ms cubic-bezier(.2, .8, .2, 1) both; }
+  .nv-stagger > :nth-child(2) { animation-delay: 25ms; }
+  .nv-stagger > :nth-child(3) { animation-delay: 50ms; }
+  .nv-stagger > :nth-child(4) { animation-delay: 75ms; }
+  .nv-stagger > :nth-child(5) { animation-delay: 100ms; }
+  .nv-stagger > :nth-child(6) { animation-delay: 125ms; }
+  .nv-stagger > :nth-child(7) { animation-delay: 150ms; }
+  .nv-stagger > :nth-child(n+8) { animation-delay: 175ms; }
+  .nv-ease { transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, opacity 150ms ease, box-shadow 150ms ease; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation-duration: 1ms !important; animation-delay: 0ms !important; transition-duration: 1ms !important; scroll-behavior: auto !important; }
+}

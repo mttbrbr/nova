@@ -121,6 +121,16 @@ class MixedProjectTests(unittest.TestCase):
         imported = self.post('/api/v2/projects/import', {'content_base64': base64.b64encode(archive.content).decode()})
         self.assertEqual(self.client.get(f"/api/v2/projects/{imported['id']}").json().get('project_type'), 'drone')
 
+    def test_model_catalogue_covers_sections_and_solvers(self):
+        out = self.client.get('/api/v2/models').json()
+        ids = [m['id'] for m in out['models']]
+        self.assertEqual(len(ids), len(set(ids)), 'a model is listed once')
+        self.assertTrue({'bemt', 'llt', 'bseries', 'bpm', 'actuator_disk'} <= set(ids))
+        for model in out['models']:
+            self.assertIn(model['area'], {'Rotor', 'System', 'Power', 'Structure', 'Dynamics', 'Acoustics'})
+            self.assertIn(model['maturity'], out['maturity'])
+            self.assertTrue(model['types'])
+
     def test_overview_lists_versions_rows_and_differing_inputs(self):
         graph = template()
         inputs = test_api_contract.ApiContractTests.geometry_payload()
