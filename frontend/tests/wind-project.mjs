@@ -3,7 +3,7 @@ import { chromium } from 'playwright';
 import { confirmProjectType } from './helpers.mjs';
 
 // A wind-turbine project: the rotor run in Rotor creates the version, then the site (System), the power curve and
-// energy (Power) and the pitch control through rated (Dynamics).
+// energy (Power) and the pitch control in reference winds, PI and LQR tuned by hand (Dynamics).
 const browser = await chromium.launch({ executablePath: process.env.NOVA_CHROMIUM_PATH === 'managed' ? undefined : process.env.NOVA_CHROMIUM_PATH || '/usr/bin/chromium',
   headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
 try {
@@ -45,9 +45,28 @@ try {
   await page.getByLabel('Minimum rotor speed', { exact: true }).waitFor();
   await rail.getByRole('button', { name: 'Dynamics', exact: true }).click();
   await page.getByRole('button', { name: 'Simulate', exact: true }).click();
-  await page.getByText('Pitch-loop phase margin', { exact: true }).waitFor({ timeout: 120000 });
-  await page.getByText('Pitch PI', { exact: true }).waitFor();
+  await page.getByRole('table', { name: 'Results by reference wind' }).waitFor({ timeout: 120000 });
+  await page.getByText('Pitch PI loop', { exact: true }).waitFor();
   await shot('wind-dynamics');
+  // gains by hand: the ticked winds run again and the previous response stays dashed
+  await page.getByRole('button', { name: 'Manual gains', exact: true }).click();
+  const kp = page.getByRole('textbox', { name: 'K_P', exact: true });
+  await kp.waitFor();
+  await kp.fill(String(Number((Number(await kp.inputValue()) * 1.5).toPrecision(4))));
+  await kp.blur();
+  await page.getByText('before the last edit', { exact: true }).first().waitFor({ timeout: 120000 });
+  await page.getByText(/^Preview with the inputs on screen/).waitFor();
+  // LQR, its gain schedule and the matrices entry by entry
+  await page.getByRole('button', { name: 'LQR', exact: true }).click();
+  await page.getByRole('table', { name: 'LQR gain schedule' }).waitFor({ timeout: 120000 });
+  await page.getByRole('button', { name: /^Advanced · Q, R and K/ }).click();
+  const q = page.getByRole('textbox', { name: 'Q Ω Ω', exact: true });
+  await q.waitFor({ timeout: 30000 });
+  await q.fill(String(Number((Number(await q.inputValue()) * 4).toPrecision(4))));
+  await q.blur();
+  await page.getByText('given by hand', { exact: true }).first().waitFor({ timeout: 30000 });
+  await page.getByText('baseline PI', { exact: true }).first().waitFor({ timeout: 120000 });
+  await shot('wind-dynamics-lqr');
   await rail.getByRole('button', { name: 'Acoustics', exact: true }).click();
   await page.getByRole('button', { name: 'Compute noise', exact: true }).click();
   await page.getByText('Apparent sound power', { exact: true }).waitFor({ timeout: 60000 });

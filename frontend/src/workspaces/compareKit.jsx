@@ -109,7 +109,7 @@ export function withCompare(compare, series, id, pick) {
 export function CompareTable({ compare, result, version, rows, runLabel = 'Compute' }) {
   if (!compare?.active) return null;
   const value = (r, [, pick, , , scale = 1]) => { try { const v = pick(r); return v == null || !Number.isFinite(Number(v)) ? null : Number(v) * scale; } catch { return null; } };
-  return <section aria-label="Compared versions" className="nv-rise overflow-x-auto rounded-lg border border-nv-line">
+  return <section aria-label="Compared versions" className="nv-rise shrink-0 overflow-x-auto rounded-lg border border-nv-line">
     {compare.error && <p className="m-0 border-b border-nv-line px-4 py-2 text-xs text-nv-err-ink">{compare.error}</p>}
     <table className="w-full min-w-[520px] border-collapse text-[13px]">
       <thead><tr className="text-left text-xs text-nv-muted">

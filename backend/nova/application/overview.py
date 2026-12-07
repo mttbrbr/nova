@@ -119,7 +119,7 @@ UNITS = [('_m_s', 'm/s'), ('_rad_s', 'rad/s'), ('_kg_m3', 'kg/m³'), ('_kg_m2', 
 GROUPS = {'site': 'System', 'turbine': 'System', 'hull': 'System', 'vehicle': 'System', 'requirements': 'System', 'wing': 'System',
           'drivetrain': 'Power', 'strategy': 'Power', 'energy': 'Power', 'costs': 'Power', 'engine': 'Power', 'motor': 'Power',
           'battery': 'Power', 'propulsion': 'Power', 'controller': 'Dynamics', 'control': 'Dynamics', 'step': 'Dynamics',
-          'flight': 'Dynamics', 'wake': 'Dynamics', 'installation': 'Dynamics', 'acoustics': 'Acoustics', 'noise': 'Acoustics',
+          'flight': 'Dynamics', 'dynamics': 'Dynamics', 'wake': 'Dynamics', 'installation': 'Dynamics', 'acoustics': 'Acoustics', 'noise': 'Acoustics',
           'receptors': 'Acoustics', 'blade': 'Structure', 'hub': 'Structure', 'nacelle': 'Structure', 'tower': 'Structure'}
 
 

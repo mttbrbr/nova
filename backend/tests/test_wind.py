@@ -79,6 +79,19 @@ class WindApi(unittest.TestCase):
         self.assertEqual(response.status_code, status, response.text)
         return response.json()
 
+    def test_tuning_runs_are_not_stored(self):
+        config = self.call('get', self.base)['config']
+        self.assertEqual(config['dynamics']['architecture'], 'pi')
+        config['dynamics']['winds'] = [{'id': 'step', 'kind': 'step', 'duration_s': 20.0}]
+        design = self.call('post', f'{self.base}/dynamics_design', {'config': config})
+        self.assertIn('loop', design['pi'])
+        self.assertNotIn('cases', design)
+        preview = self.call('post', f'{self.base}/dynamics_preview', {'config': config})
+        self.assertEqual(len(preview['cases']), 1)
+        self.assertEqual(self.call('get', f'{self.base}/runs'), {})
+        self.call('post', f'{self.base}/dynamics', {'config': config})
+        self.assertEqual(set(self.call('get', f'{self.base}/runs')), {'dynamics'})
+
     def test_round_trip_runs_and_deletion(self):
         record = self.call('get', self.base)
         config = record['config']
@@ -113,3 +126,60 @@ def test_pitch_control_through_rated():
     assert v['max_power_ratio'] < 1.3
     with pytest.raises(wind.WindServiceError, match='horizontal-axis'):
         wind.dynamics(rotors.merged({'kind': 'vawt'}), wind.default())
+
+
+def test_reference_winds_and_hand_tuned_pi():
+    """Every kind of reference wind runs; gains given by hand are used and change the loop."""
+    config = wind.default()
+    d = config['dynamics']
+    d['winds'] = [{'id': 'step', 'kind': 'step', 'from_m_s': 7.0, 'to_m_s': 12.0, 'duration_s': 40.0},
+                  {'id': 'eog', 'kind': 'eog', 'duration_s': 30.0}, {'id': 'ecd', 'kind': 'coherent_gust', 'duration_s': 30.0},
+                  {'id': 'ntm', 'kind': 'turbulence', 'duration_s': 60.0}, {'id': 'ramp', 'kind': 'ramp', 'duration_s': 50.0},
+                  {'id': 'sine', 'kind': 'sine', 'duration_s': 30.0},
+                  {'id': 'table', 'kind': 'table', 'times': [0, 10, 20], 'values': [9.0, 13.0, 12.0]},
+                  {'id': 'off', 'kind': 'step', 'enabled': False}]
+    out = wind.dynamics(HAWT, config)
+    assert [c['id'] for c in out['cases']] == ['step', 'eog', 'ecd', 'ntm', 'ramp', 'sine', 'table']
+    eog = out['cases'][1]['series']
+    winds = [r['wind_speed'] for r in eog]
+    assert min(winds) < winds[0] < max(winds)  # the dip and the rise of the IEC gust
+    assert out['cases'][2]['series'][-1]['wind_speed'] == pytest.approx(out['cases'][2]['series'][0]['wind_speed'] + 15, abs=0.05)
+    assert out['cases'][3]['values']['speed_std_pct'] > 0
+    assert out['values']['wind_end_m_s'] == pytest.approx(12.0)
+    auto = out['pi']
+    d.update(gains='manual', kp_deg_per_rpm=auto['kp_deg_per_rpm'] * 2, ki_deg_per_rpm_s=auto['ki_deg_per_rpm_s'])
+    tuned = wind.dynamics_design(HAWT, config)['pi']
+    assert tuned['kp_deg_per_rpm'] == pytest.approx(2 * auto['kp_deg_per_rpm'])
+    assert tuned['kp_bandwidth_deg_per_rpm'] == pytest.approx(auto['kp_deg_per_rpm'])
+    assert tuned['loop']['crossover_rad_s'] > auto['loop']['crossover_rad_s']
+    d['winds'] = [{'kind': 'gale'}]
+    with pytest.raises(wind.WindServiceError, match='Wind kind'):
+        wind.dynamics(HAWT, config)
+
+
+def test_lqr_from_weights_and_by_hand():
+    """Bryson weights give a stable, scheduled LQR that holds the speed closer than the PI; Q, R and K may be given entry by
+    entry, and wrong matrices are refused."""
+    config = wind.default()
+    d = config['dynamics']
+    d['architecture'] = 'lqr'
+    d['winds'] = [{'id': 'eog', 'kind': 'eog', 'duration_s': 30.0}]
+    out = wind.dynamics(HAWT, config)
+    lqr = out['lqr']
+    assert len(lqr['points']) == 5 and all(p['stable'] and p['phase_margin_deg'] >= 60 for p in lqr['points'])
+    assert lqr['Q'][0][0] == pytest.approx(1 / (lqr['speed_error_rpm'] * math.pi / 30) ** 2)
+    case = out['cases'][0]
+    assert case['values']['overshoot_pct'] < case['baseline']['values']['overshoot_pct']
+    Q = [row[:] for row in lqr['Q']]
+    Q[0][0] *= 10
+    first = lqr['points'][0]
+    d['lqr']['advanced'] = {'Q': Q, 'R': lqr['R'], 'K': [{'wind_m_s': first['wind_m_s'], 'K': [0.5 * k for k in first['K']]}]}
+    hand = wind.dynamics_design(HAWT, config)['lqr']
+    assert hand['Q_manual'] and hand['points'][0]['manual'] and not hand['points'][1]['manual']
+    assert hand['points'][0]['K'] == pytest.approx([0.5 * k for k in first['K']])
+    assert abs(hand['points'][1]['K'][0]) > abs(lqr['points'][1]['K'][0])  # more weight on the speed error, larger gain
+    for bad, message in (({'Q': [[1, 2, 0], [0, 1, 0], [0, 0, 1]]}, 'symmetric'), ({'R': [[0]]}, 'positive'),
+                         ({'Q': [[1, 0], [0, 1]]}, '3×3'), ({'Q': [[-1, 0, 0], [0, 0, 0], [0, 0, 1]]}, 'semi-definite')):
+        d['lqr']['advanced'] = bad
+        with pytest.raises(wind.WindServiceError, match=message):
+            wind.dynamics_design(HAWT, config)

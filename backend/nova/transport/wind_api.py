@@ -8,6 +8,7 @@ def _on_spec(action):
 
 
 router = section_router('wind', 'wind', service, service.WindServiceError, lambda s: rotor_kind(s) in ('hawt', 'vawt'),
-                        {name: _on_spec(getattr(service, name)) for name in ('site', 'power', 'dynamics', 'acoustics')},
+                        {name: _on_spec(getattr(service, name)) for name in ('site', 'power', 'dynamics', 'dynamics_preview', 'dynamics_design', 'acoustics')},
                         'The wind sections need a wind-turbine version',
-                        apply=lambda stored, config, settings, spec: service.apply_optimum(spec_of(stored), config, settings, spec))
+                        apply=lambda stored, config, settings, spec: service.apply_optimum(spec_of(stored), config, settings, spec),
+                        transient=('workflow', 'gazebo', 'dynamics_preview', 'dynamics_design'))

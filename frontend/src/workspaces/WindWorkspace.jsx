@@ -9,14 +9,14 @@ import { NeedsVersion, Notes, NumberInput, OptimisationCard, ReadyCard, SectionH
 import { NoiseCharts, SourceTable } from './acousticsKit.jsx';
 import { CompareTable, useSectionCompare, withCompare } from './compareKit.jsx';
 import { announceSectionRun } from '../shell/useSectionStatus.js';
+import { DynamicsCentre, LoopPanel, dynamicsSections, useDynamicsTuning } from './WindDynamics.jsx';
 
 // Wind-turbine project sections (HAWT and VAWT): System = site and turbine, Power = drivetrain, power curve, energy and
-// cost, Dynamics = pitch control through rated (HAWT). The rotor is the one of the version (Rotor section).
+// cost, Dynamics = pitch control (PI or LQR) in reference winds (HAWT, WindDynamics.jsx). The rotor is the one of the version (Rotor section).
 
 const ORANGE = '#FF8533';
 const CYAN = '#4CC9F0';
 const VIOLET = '#B49CFB';
-const GREY = '#9AA3AE';
 const CLASSES = [['I', 'I · 50 m/s'], ['II', 'II · 42.5 m/s'], ['III', 'III · 37.5 m/s']];
 const TURBULENCE = [['A+', 'A+'], ['A', 'A'], ['B', 'B'], ['C', 'C']];
 
@@ -39,6 +39,8 @@ export default function WindWorkspace({ context, view = 'system', onOpenWorkflow
   const [optimisation, setOptimisation] = useState(null);  // the latest optimisation opened from this section
   const [sheetOpen, setSheetOpen] = useState(null);
   const [lens, setLens] = useState('curve');
+  const [dynPrevious, setDynPrevious] = useState(null);  // the response before the last change, dashed while tuning
+  const [dynShown, setDynShown] = useState(null);  // the inputs of the response on screen (a preview while tuning)
 
   const load = useCallback(async () => {
     if (!simulation?.id || !turbine) return;
@@ -63,6 +65,8 @@ export default function WindWorkspace({ context, view = 'system', onOpenWorkflow
   useAutoRun({ scope: `${simulation?.id}:${current}`, open: Boolean(autoMode), live: autoMode === 'live', ready: Boolean(config && turbine), busy,
     hasResult: Boolean({ site, power, dynamics, acoustics: noise }[current]), inputs: config, run: (options) => actRef.current?.(options) });
   const compare = useSectionCompare({ context, section: 'wind', action: current });
+  const tuning = useDynamicsTuning({ simulationId: simulation?.id, config, active: view === 'dynamics' && spec?.kind === 'hawt', hasResult: Boolean(dynamics),
+    shownKey: dynShown ?? ranWith.dynamics, onPreview: (out, key) => { setDynPrevious(dynamics); setDynamics(out); setDynShown(key); } });
   const cmp = (series, id, pick) => withCompare(compare, series, id, pick);
 
   if (!simulation) return <NeedsVersion what="The site and power data" onNavigate={onNavigate} />;
@@ -84,6 +88,7 @@ export default function WindWorkspace({ context, view = 'system', onOpenWorkflow
     try {
       if (!auto && (dirty || record.revision == null)) await save();
       const out = await request(`/v2/simulations/${simulation.id}/wind/${run}`, { config });
+      if (run === 'dynamics') { setDynPrevious(dynamics); setDynShown(configKey(config)); }
       ({ site: setSite, power: setPower, dynamics: setDynamics, acoustics: setNoise })[run](out);
       setTimes((t) => ({ ...t, [run]: new Date().toISOString() }));
       setRanWith((w) => ({ ...w, [run]: configKey(config) }));
@@ -157,27 +162,7 @@ export default function WindWorkspace({ context, view = 'system', onOpenWorkflow
       <NumberInput label="Lifetime" unit="years" value={p.lifetime_years} onChange={(x) => set('power', 'lifetime_years', x)} />
     </> },
     ],
-    dynamics: hawt ? [
-      { id: 'controller', label: 'Controller', summary: "kω² torque + pitch PI", content: <>
-        <Segmented label="Architecture" value="baseline" onChange={() => {}}
-          options={[['baseline', 'Baseline'], ['lqr', 'LQR', true, 'In the Workflow (LQR template)'], ['discon', 'OpenFAST', true, 'Through the integrations']]} />
-        <NumberInput label="Pitch-loop bandwidth" unit="rad/s" value={d.pitch_bandwidth_rad_s ?? 0.6} onChange={(x) => set('dynamics', 'pitch_bandwidth_rad_s', x)} />
-        <NumberInput label="Damping ratio" unit="" value={d.damping_ratio ?? 0.7} onChange={(x) => set('dynamics', 'damping_ratio', x)} />
-        <NumberInput label="Rotor inertia" unit="kg·m²" value={d.rotor_inertia_kg_m2 ?? null} onChange={(x) => set('dynamics', 'rotor_inertia_kg_m2', x)} placeholder="from the structure" />
-        <p className="m-0 text-xs text-nv-muted">Gains from the rotor linearised above rated (Jonkman et al. 2009); empty inertia: from the default blade
-          layup of the Structure section.</p>
-    </> },
-      { id: 'wind-step', label: 'Wind step', summary: `${d.wind_start_m_s ?? 'auto'} → ${d.wind_end_m_s ?? 'auto'} m/s`, content: <>
-        <NumberInput label="From" unit="m/s" value={d.wind_start_m_s ?? null} onChange={(x) => set('dynamics', 'wind_start_m_s', x)} placeholder="0.85 × rated" />
-        <NumberInput label="To" unit="m/s" value={d.wind_end_m_s ?? null} onChange={(x) => set('dynamics', 'wind_end_m_s', x)} placeholder="1.35 × rated" />
-        <NumberInput label="At" unit="s" value={d.step_time_s ?? 10} onChange={(x) => set('dynamics', 'step_time_s', x)} />
-        <NumberInput label="Duration" unit="s" value={d.duration_s ?? 60} onChange={(x) => set('dynamics', 'duration_s', x)} />
-    </> },
-      { id: 'design-load-cases', label: 'Design load cases', summary: "in the Workflow", content: <>
-        <p className="m-0 text-xs text-nv-muted">The aeroelastic turbine, the IEC load cases (fatigue and extreme) and OpenFAST run as block workflows: open
-          them from the Workflow section templates.</p>
-    </> },
-    ] : [
+    dynamics: hawt ? dynamicsSections({ d, design: tuning.design, setDynamics: (next) => setConfig((c) => ({ ...c, dynamics: next })) }) : [
       { id: 'vertical-axis-dynamics', label: 'Vertical-axis dynamics', summary: "planned", tone: 'warn', content: <>
       <p className="m-0 text-xs text-nv-muted">The torque ripple around the revolution is in the Rotor results; speed control and the strut and tower loads of a
         vertical-axis turbine are planned.</p>
@@ -242,35 +227,16 @@ export default function WindWorkspace({ context, view = 'system', onOpenWorkflow
     </> : <ReadyCard title="Ready to compute the power curve" detail="The power curve, the annual energy, the capacity factor and, with the costs, the LCOE."
       estimate={hawt ? null : 'A few seconds'} runLabel="Compute power curve" onRun={act} busy={busy} />;
   } else {
-    const v = dynamics?.values;
-    const series = dynamics?.series || [];
-    const end = series.length ? series[series.length - 1].time_s : 60;
+    const winds = (d.winds || []).filter((w) => w.enabled !== false);
     centre = !hawt ? <p className="m-0 text-[13px] text-nv-muted">Vertical-axis dynamics are planned.</p> : dynamics ? <>
-      <dl className="m-0 grid grid-cols-2 gap-4 rounded-lg border border-nv-line p-4 lg:grid-cols-4">
-        <Metric label="Rotor speed overshoot" value={formatValue(v.rotor_speed_overshoot_pct, 3)} unit="%" sub={`${formatValue(v.wind_start_m_s, 3)} → ${formatValue(v.wind_end_m_s, 3)} m/s step`} />
-        <Metric label="Settling (±2 %)" value={formatValue(v.settling_time_s, 3)} unit="s" sub={`rated ${formatValue(v.rated_rpm, 3)} rpm`} />
-        <Metric label="Pitch-loop phase margin" value={v.pitch_loop_phase_margin_deg == null ? '—' : formatValue(v.pitch_loop_phase_margin_deg, 3)} unit="°"
-          sub={v.pitch_loop_crossover_rad_s == null ? '' : `at ${formatValue(v.pitch_loop_crossover_rad_s, 3)} rad/s`} />
-        <Metric label="Peak power" value={formatValue(v.max_power_ratio * 100, 3)} unit="% rated" sub={`pitch ${formatValue(v.final_pitch_deg, 3)}° (steady ${formatValue(v.steady_pitch_deg, 3)}°)`} />
-      </dl>
-      <CompareTable compare={compare} result={dynamics} version={context.version} runLabel="Simulate"
-        rows={[['Overshoot', (r) => r.values.rotor_speed_overshoot_pct, '%', 3], ['Settling', (r) => r.values.settling_time_s, 's', 3],
-          ['Phase margin', (r) => r.values.pitch_loop_phase_margin_deg, '°', 3], ['Peak power', (r) => r.values.max_power_ratio, '% rated', 3, 100]]} />
-      <div className="grid grid-cols-1 gap-5 2xl:grid-cols-2">
-        <LineChart title="Rotor speed" unit="rpm" xLabel="time s" xDomain={[0, end]} xTicks={ticks(0, end)} legend
-          series={cmp([{ id: 'w', label: compare.active ? `v${context.version}` : 'rotor', color: ORANGE, points: series.map((r) => ({ x: r.time_s, y: r.rotor_speed * 30 / Math.PI })) },
-            { id: 'ref', label: 'rated', color: GREY, dashed: true, points: [{ x: 0, y: v.rated_rpm }, { x: end, y: v.rated_rpm }] }],
-          'w', (o) => o.series.map((r) => ({ x: r.time_s, y: r.rotor_speed * 30 / Math.PI })))} />
-        <LineChart title="Pitch" unit="°" xLabel="time s" xDomain={[0, end]} xTicks={ticks(0, end)}
-          legend={compare.active} series={cmp([{ id: 'b', color: VIOLET, points: series.map((r) => ({ x: r.time_s, y: r.pitch })) }], 'b', (o) => o.series.map((r) => ({ x: r.time_s, y: r.pitch })))} />
-        <LineChart title="Rotor power" unit="kW" xLabel="time s" xDomain={[0, end]} xTicks={ticks(0, end)}
-          legend={compare.active} series={cmp([{ id: 'p', color: ORANGE, points: series.map((r) => ({ x: r.time_s, y: r.power / 1e3 })) }], 'p', (o) => o.series.map((r) => ({ x: r.time_s, y: r.power / 1e3 })))} />
-        <LineChart title="Wind speed" unit="m/s" xLabel="time s" xDomain={[0, end]} xTicks={ticks(0, end)}
-          legend={compare.active} series={cmp([{ id: 'v', color: CYAN, points: series.map((r) => ({ x: r.time_s, y: r.wind_speed })) }], 'v', (o) => o.series.map((r) => ({ x: r.time_s, y: r.wind_speed })))} />
-      </div>
-    </> : <ReadyCard title="Ready to simulate the wind step" detail="A gust through rated wind: rotor speed, pitch and power in time, the overshoot, the settling and the pitch-loop margins."
-      checks={[['Controller', 'kω² torque + pitch PI'], ['Rotor inertia', d.rotor_inertia_kg_m2 == null ? 'from the default blade layup' : 'given',
-        d.rotor_inertia_kg_m2 == null ? 'warn' : 'ok']]} estimate="About 10 s" runLabel="Simulate" onRun={act} busy={busy} />;
+      {dynShown && ranWith.dynamics !== dynShown && <Notice tone="info">Preview with the inputs on screen, not saved: Simulate keeps it with the version.</Notice>}
+      <DynamicsCentre result={dynamics} previous={dynPrevious} design={tuning.design} compare={compare} context={context} live={tuning.live}
+        onLive={tuning.setLive} previewing={tuning.previewing} rated={dynamics.values?.rated_rpm} />
+    </> : <ReadyCard title="Ready to simulate the reference winds" detail="The controller in each reference wind: rotor speed, pitch and power in time, the overshoot, the settling, the pitch rate and the loop margins."
+      checks={[['Controller', d.architecture === 'lqr' ? 'LQR, rotor speed and pitch' : `pitch PI, ${d.gains === 'manual' ? 'gains by hand' : 'from the bandwidth'}`],
+        ['Reference winds', winds.length ? `${winds.length} ticked` : 'tick at least one', winds.length ? 'ok' : 'warn'],
+        ['Rotor inertia', d.rotor_inertia_kg_m2 == null ? 'from the default blade layup' : 'given', d.rotor_inertia_kg_m2 == null ? 'warn' : 'ok']]}
+      estimate={winds.some((w) => w.kind === 'turbulence') ? 'About 20 s' : 'About 10 s'} runLabel="Simulate" onRun={act} busy={busy} disabled={!winds.length} />;
   }
 
   if (view === 'acoustics') {
@@ -292,7 +258,7 @@ export default function WindWorkspace({ context, view = 'system', onOpenWorkflow
     </> : <ReadyCard title="Ready to compute the noise" detail="The sound power of the rotor, the level at the IEC position, the spectrum and the directivity."
       runLabel="Compute noise" onRun={act} busy={busy} />;
   }
-  const titles = { acoustics: 'Acoustics · rotor noise', system: 'System · site and turbine', power: 'Power · drivetrain, power curve and energy', dynamics: 'Dynamics · control through rated' };
+  const titles = { acoustics: 'Acoustics · rotor noise', system: 'System · site and turbine', power: 'Power · drivetrain, power curve and energy', dynamics: 'Dynamics · control in reference winds' };
   const labels = { acoustics: 'Compute noise', site: 'Compute site', power: 'Compute power curve', dynamics: 'Simulate' };
   const result = { system: site, power, dynamics, acoustics: noise }[view];
   const rv = result?.values;
@@ -305,7 +271,7 @@ export default function WindWorkspace({ context, view = 'system', onOpenWorkflow
   }[view];
   const stale = Boolean(result) && ranWith[run] != null && ranWith[run] !== configKey(config);
   const side = <>
-    <RunCard title="Latest run" when={result ? savedAt(times[run]) : ''} stale={stale} onRun={act} runDisabled={busy || (view === 'dynamics' && !hawt)}
+    <RunCard title={view === 'dynamics' && dynShown && ranWith.dynamics !== dynShown ? 'Preview (not saved)' : 'Latest run'} when={result ? savedAt(times[run]) : ''} stale={stale} onRun={act} runDisabled={busy || (view === 'dynamics' && !hawt)}
       metrics={metrics} empty="Not run yet." />
     {result && <p className="m-0 -mt-3 text-xs text-nv-muted">Saved with the version: change section and it is still here.</p>}
     {hawt && <div className="aspect-[4/3] w-full shrink-0 overflow-hidden rounded-lg border border-nv-line">
@@ -314,13 +280,7 @@ export default function WindWorkspace({ context, view = 'system', onOpenWorkflow
       {' '}{spec.geometry?.blades} blades (Rotor section){hawt ? `, hub at ${formatValue(s.hub_height_m, 3)} m; drag to turn` : ''}.</p>
     <OptimisationCard kept={optimisation} section="wind" simulationId={simulation.id} view={view} label="Wind turbine" busy={busy}
       onApplied={async (out) => { await onApplied?.(out); load(); }} onShowWorkflow={onShowWorkflow} onError={setError} />
-    {view === 'dynamics' && rv && <div className="flex flex-col gap-1.5 rounded-lg border border-nv-line p-3 text-[13px]">
-      <span className="font-medium text-nv-ink-strong">Pitch PI</span>
-      <span className="flex justify-between text-nv-muted">K_P<span className="font-mono text-nv-ink">{formatValue(rv.kp_deg_per_rpm, 3)} °/rpm</span></span>
-      <span className="flex justify-between text-nv-muted">K_I<span className="font-mono text-nv-ink">{formatValue(rv.ki_deg_per_rpm_s, 3)} °/(rpm·s)</span></span>
-      <span className="flex justify-between text-nv-muted">∂Q/∂β<span className="font-mono text-nv-ink">{formatValue(rv.dQ_dpitch_nm_per_deg, 3)} N·m/°</span></span>
-      <span className="flex justify-between text-nv-muted">inertia<span className="font-mono text-nv-ink">{formatValue(rv.rotor_inertia_kg_m2, 3)} kg·m²</span></span>
-    </div>}
+    {view === 'dynamics' && hawt && <LoopPanel design={tuning.design} error={tuning.designError} />}
     {view === 'acoustics' && result && <SourceTable sources={result.spectrum.sources} />}
     {result && <Notes notes={result.notes} />}
   </>;

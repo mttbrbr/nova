@@ -19,6 +19,7 @@ import math
 
 import numpy as np
 
+from nova.application import wind_control
 from nova.blocks import economics, performance
 from nova.physics import rotors
 
@@ -36,6 +37,7 @@ def default():
             'power': {'rated_power_w': 10000.0, 'cut_in_m_s': 3.0, 'cut_out_m_s': 25.0, 'rpm_min': 0.0, 'rpm_max': None,
                       'mechanical_efficiency': 0.96, 'generator_efficiency': 0.96, 'availability': 0.97, 'losses': 0.05,
                       'capital_cost': None, 'opex_per_year': None, 'discount_rate': 0.06, 'lifetime_years': 20},
+            'dynamics': copy.deepcopy(wind_control.DYNAMICS),
             'acoustics': {'wind_speed_m_s': 8.0, 'tripped': False, 'trailing_edge_thickness_pct': 0.0,
                           'receptor_distances_m': [100, 200, 300, 500, 800]}}
 
@@ -154,119 +156,30 @@ def power(spec, config):
             'notes': notes}
 
 
-DYNAMICS = {'rotor_inertia_kg_m2': None, 'pitch_bandwidth_rad_s': 0.6, 'damping_ratio': 0.7, 'wind_start_m_s': None,
-            'wind_end_m_s': None, 'step_time_s': 10.0, 'duration_s': 60.0}
-
-
-def _loop_margin(q_beta, q_omega, inertia, kp, ki):
-    """Phase margin of the pitch loop L(s) = (−Q_β)(K_p + K_i/s)/(J s − Q_Ω) (gains per rad/s of rotor speed, Q_β per degree)."""
-    w = np.logspace(-3, 2, 4000)
-    s = 1j * w
-    loop = (-q_beta) * (kp + ki / s) / (inertia * s - q_omega)
-    magnitude = np.abs(loop)
-    crossing = np.where((magnitude[:-1] >= 1) & (magnitude[1:] < 1))[0]
-    if not crossing.size:
-        return None, None
-    k = int(crossing[0])
-    phase = math.degrees(float(np.angle(loop[k])))
-    return float(w[k]), float((180 + phase + 180) % 360 - 180)
-
-
 def dynamics(spec, config, cancelled=None):
-    """Variable-speed, pitch-regulated control of a HAWT and its response to a wind step through rated: the kω² torque law
-    below rated, a PI pitch loop on rotor speed above it with gains from the linearised rotor (J. Jonkman et al., Definition
-    of a 5-MW reference wind turbine, NREL/TP-500-38060, 2009: K_P = 2 J ζ ω_n / (−∂Q/∂β), K_I = J ω_n² / (−∂Q/∂β) at a
-    wind speed above rated), simulated on the rotor–drivetrain plant with the rotor's Cp(λ, β) and C_T(λ, β) tables."""
-    from nova.blocks import control as control_blocks
-    from nova.blocks import engine, fem
-    from nova.blocks.catalog import BLOCKS
-    from nova.physics import control_design as cd
+    """Control of a HAWT in reference winds (``nova.application.wind_control``): the PI or LQR pitch controller, its
+    margins and poles, and the response to every enabled reference wind."""
+    return _control('dynamics', spec, config, cancelled)
+
+
+def dynamics_preview(spec, config, cancelled=None):
+    """The same run while tuning, not stored."""
+    return _control('dynamics', spec, config, cancelled)
+
+
+def dynamics_design(spec, config, cancelled=None):
+    """The controller alone (gains, LQR matrices, margins and poles), without simulating: updated as the user tunes."""
+    return _control('design', spec, config, cancelled)
+
+
+def _control(name, spec, config, cancelled):
     spec = _turbine_spec(spec)
     if spec['kind'] != 'hawt':
         raise WindServiceError('The control design applies to horizontal-axis turbines (the VAWT dynamics are planned)')
-    d = {**DYNAMICS, **(config.get('dynamics') or {})}
-    p = {**default()['power'], **(config.get('power') or {})}
-    rated = power(spec, config)
-    rows = rated['rows']
-    v_rated = rated['values'].get('rated_wind_speed_m_s')
-    if not v_rated:
-        raise WindServiceError('The turbine never reaches its rated power between cut-in and cut-out: lower the rated power')
-    rpm_rated = next(r['rpm'] for r in rows if r['region'].startswith('3'))
-    omega = rpm_rated * math.pi / 30
-    eta = rated['values']['drivetrain_efficiency']
-    rotor_power = float(p['rated_power_w']) / eta
-    zeta = _number(d, 'damping_ratio', 0.1, 2.0, 'Damping ratio')
-    bandwidth = _number(d, 'pitch_bandwidth_rad_s', 0.05, 5.0, 'Pitch loop bandwidth')
-    v_start = float(d.get('wind_start_m_s') or round(0.85 * v_rated, 2))
-    v_end = float(d.get('wind_end_m_s') or round(1.35 * v_rated, 2))
-    notes = []
-    built, rotor, fluid = rotors.build(spec)
     try:
-        if d.get('rotor_inertia_kg_m2'):
-            inertia = _number(d, 'rotor_inertia_kg_m2', 1e-3, 1e12, 'Rotor inertia')
-        else:
-            blade = fem.blade_layup({'config': BLOCKS['blade_layup']['defaults']}, {'spec': spec})['blade']
-            inertia = control_blocks._rotor_inertia({}, {'blade': blade}, rotor, notes)
-            notes[-1] += ' (the default layup of the Structure section: give the inertia to override it)'
-        tsr, pitch, cp, ct = control_blocks._aero_tables(spec, built, rotor, {}, cancelled)
-        aero = cd.AeroTable(tsr, pitch, cp, ct, float(rotor.tip_radius_m), fluid.density_kg_m3)
-        op = cd.operating_point(aero, v_end, rated_power_w=rotor_power, rated_speed_rad_s=omega)
-        partial = cd.derivatives(aero, op)
-    except (ValueError, KeyError) as exc:
+        return getattr(wind_control, name)(spec, config, cancelled)
+    except wind_control.ControlServiceError as exc:
         raise WindServiceError(str(exc)) from exc
-    q_beta, q_omega = partial['dQ_dbeta'], partial['dQ_domega']
-    if q_beta >= 0:
-        raise WindServiceError('The aerodynamic torque does not fall with pitch at this wind speed: pitch control cannot regulate it')
-    kp = 2 * inertia * zeta * bandwidth / (-q_beta)      # degrees of pitch per rad/s of rotor-speed error
-    ki = inertia * bandwidth**2 / (-q_beta)
-    crossover, margin = _loop_margin(q_beta, q_omega, inertia, kp, ki)
-    start = cd.operating_point(aero, v_start, rated_power_w=rotor_power, rated_speed_rad_s=omega)
-    point = copy.deepcopy(spec)
-    point['operating'] = {'velocity_m_s': v_start, 'rpm': start['rotor_speed'] * 30 / math.pi}
-
-    def node(id, type, cfg):
-        return {'id': id, 'type': type, 'config': cfg, 'position': {'x': 0, 'y': 0}}
-    workflow = {'schema_version': 2, 'kind': 'blocks', 'name': 'Wind step through rated', 'nodes': [
-        node('rotor', 'rotor_hawt', {'geometry': point['geometry'], 'section': point['section'], 'bindings': {}}),
-        node('operating', 'operating_point', {'fluid': point['fluid'], 'operating': point['operating']}),
-        node('wind', 'control_source', {'output': 'wind_speed', 'kind': 'step', 'value': v_start, 'amplitude': v_end - v_start,
-                                        'time': float(d['step_time_s'])}),
-        node('law', 'torque_law', {'rated_torque_nm': rotor_power / omega}),
-        # the plant's rotor_speed signal is in rad/s: set point and gains per rad/s
-        node('pitch', 'pid_controller', {'output': 'pitch', 'measurement': 'rotor_speed', 'setpoint': omega, 'kp': kp,
-                                         'ki': ki, 'min': 0.0, 'max': float(pitch[-1]), 'reverse': True}),
-        node('plant', 'rotor_dynamics', {'inertia_kg_m2': inertia, 'tsr_grid': [float(x) for x in tsr], 'pitch_grid': [float(x) for x in pitch]}),
-        node('simulation', 'control_simulation', {'duration_s': float(d['duration_s']), 'dt_s': 0.02, 'initial': {'pitch': float(start['pitch'])},
-                                                  'statistics_from_s': float(d['step_time_s'])})],
-        'edges': [{'source': a, 'source_port': ap, 'target': b, 'target_port': bp} for a, ap, b, bp in (
-            ('rotor', 'spec', 'operating', 'spec'), ('wind', 'dynamics', 'law', 'dynamics'), ('operating', 'spec', 'law', 'spec'),
-            ('law', 'dynamics', 'pitch', 'dynamics'), ('pitch', 'dynamics', 'plant', 'dynamics'), ('operating', 'spec', 'plant', 'spec'),
-            ('plant', 'dynamics', 'simulation', 'dynamics'))]}
-    out = engine.execute(workflow)
-    failed = [f'{k}: {b.get("error")}' for k, b in out['blocks'].items() if b['status'] != 'succeeded']
-    if failed:
-        raise WindServiceError('; '.join(failed))
-    series = out['blocks']['simulation']['outputs']['table']['rows']
-    t = np.array([r['time_s'] for r in series])
-    speed = np.array([r['rotor_speed'] for r in series])  # rad/s
-    after = t >= float(d['step_time_s'])
-    overshoot = max(0.0, (speed[after].max() - omega) / omega * 100) if after.any() else None
-    within = np.where(after & (np.abs(speed - omega) > 0.02 * omega))[0]
-    settling = float(t[within[-1]] - float(d['step_time_s'])) if within.size else 0.0
-    stride = max(1, len(series) // 600)
-    values = {'rated_rpm': rpm_rated, 'rated_wind_speed_m_s': v_rated, 'wind_start_m_s': v_start, 'wind_end_m_s': v_end,
-              'rotor_inertia_kg_m2': inertia, 'dQ_dpitch_nm_per_deg': q_beta, 'dQ_domega_nms': q_omega,
-              'kp_deg_per_rad_s': kp, 'ki_deg_per_rad': ki, 'kp_deg_per_rpm': kp * math.pi / 30, 'ki_deg_per_rpm_s': ki * math.pi / 30, 'pitch_loop_crossover_rad_s': crossover,
-              'pitch_loop_phase_margin_deg': margin, 'rotor_speed_overshoot_pct': overshoot, 'settling_time_s': settling,
-              'final_pitch_deg': float(series[-1]['pitch']), 'steady_pitch_deg': float(op['pitch']),
-              'max_power_ratio': max(r['power'] for r in series) * eta / float(p['rated_power_w'])}
-    values = {key: (float(v) if isinstance(v, (int, float, np.floating)) and not isinstance(v, bool) else v) for key, v in values.items()}
-    notes = [f'Pitch PI from the rotor linearised at {v_end:g} m/s (pitch {op["pitch"]:.2f}°): ∂Q/∂β = {q_beta:.4g} N·m/°, '
-             f'loop bandwidth {bandwidth:g} rad/s, damping {zeta:g} (Jonkman et al. 2009, a single gain without scheduling); '
-             'kω² torque law below rated; rigid drivetrain on the low-speed shaft.', *notes]
-    if margin is not None and margin < 45:
-        notes.append(f'Pitch-loop phase margin {margin:.0f}° below 45°: lower the bandwidth or raise the damping')
-    return {'values': values, 'series': series[::stride], 'notes': notes}
 
 
 ACOUSTICS = {'wind_speed_m_s': 8.0, 'tripped': False, 'trailing_edge_thickness_pct': 0.0, 'receptor_distances_m': [100, 200, 300, 500, 800]}
