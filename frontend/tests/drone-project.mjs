@@ -96,6 +96,20 @@ try {
   assert.equal(await page.getByRole('region', { name: 'Kept optimisation' }).count(), 0);  // applied: the card goes
   await shot('drone-optimum-applied');
 
+  // battery and cell-count trade study: computed when its view opens; the best feasible pack can be taken into the design
+  await page.getByRole('tab', { name: 'Battery trade study', exact: true }).click();
+  await page.getByText('Best feasible hover', { exact: true }).waitFor({ timeout: 60000 });
+  await page.getByText(/^Hover endurance against pack capacity/).first().waitFor();
+  const use = page.getByRole('button', { name: 'Use this battery', exact: true });
+  if (await use.count()) {
+    const pack = (await page.getByRole('region', { name: 'Results and preview' }).getByText(/^\d+S · /).first().innerText()).match(/^(\d+)S/)[1];
+    await use.click();
+    await page.getByRole('button', { name: /^Battery\b/ }).first().click();
+    assert.equal(await page.getByLabel('Cells in series', { exact: true }).inputValue(), pack);
+  }
+  await shot('drone-battery-study');
+  await page.getByRole('tab', { name: 'Performance', exact: true }).click();
+
   await rail.getByRole('button', { name: 'Dynamics', exact: true }).click();
   await page.getByRole('button', { name: /^Scenario/ }).click();
   await page.getByLabel('Duration', { exact: true }).fill('3');

@@ -140,3 +140,18 @@ class DroneApi(unittest.TestCase):
         best = out['blocks']['optimiser']['outputs']['values']
         self.assertLessEqual(best['hover_throttle'], 0.75 + 1e-6)
         self.assertGreater(best['hover_endurance_min'], 15.0)
+
+    def test_battery_trade_study(self):
+        """Cells × capacity around the current pack: the current design is one of the points; the run is kept."""
+        config = self.call('get', self.base)['config']
+        config['propeller']['source'] = 'parametric'
+        config['battery_study'].update(cells_min=3, cells_max=4, capacity_steps=3)
+        out = self.call('post', f'{self.base}/battery_study', {'config': config})
+        self.assertEqual(out['cells'], [3, 4])
+        self.assertEqual(out['capacities_mah'], [2500.0, 5000.0, 6250.0, 10000.0])  # the current capacity is always a point
+        self.assertTrue(out['design']['current'])
+        self.assertEqual(len(out['rows']), 8)
+        self.assertIn('battery_study', self.call('get', f'{self.base}/runs'))
+        config['battery_study'].update(cells_min=5, cells_max=4)
+        bad = self.client.post(f'{self.base}/battery_study', json={'config': config})
+        self.assertEqual(bad.status_code, 422)

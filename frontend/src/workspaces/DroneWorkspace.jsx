@@ -11,6 +11,7 @@ import { NoiseCharts, SourceTable } from './acousticsKit.jsx';
 import { announceSectionRun } from '../shell/useSectionStatus.js';
 import { ForwardCard, HELICOPTER_LAYOUTS, RotorHeadCentre, RotorHeadSide, rotorHeadSections } from './RotorHead.jsx';
 import { HelicopterCentre, HelicopterLoopPanel, helicopterSections, useHelicopterTuning } from './HelicopterControl.jsx';
+import { BatteryStudyCentre, BatteryStudySide, batteryStudySection } from './DroneSizing.jsx';
 
 // Drone project sections (Vehicle, Propulsion, Control): the drone record of the open version, its performance
 // and its closed-loop flight. The propeller is the one of the Propeller (Design) section, or a parametric one.
@@ -196,6 +197,8 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
   const [sheetOpen, setSheetOpen] = useState(null);
   const [optimisation, setOptimisation] = useState(null);  // the latest optimisation opened from this section
   const [lens, setLens] = useState('performance');
+  const [powerLens, setPowerLens] = useState('performance');  // Power: the performance or the battery trade study
+  const [batteryStudy, setBatteryStudy] = useState(null);
   const [ranWith, setRanWith] = useState({});  // the inputs each result was computed with: a result is out of date when they differ
 
   const load = useCallback(async () => {
@@ -207,6 +210,7 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
       // the saved runs of this version: leaving the page loses nothing
       const keep = (saved) => (current) => current || saved?.result || null;  // a run finished meanwhile wins
       setPerformance(keep(runs.performance)); setFlight(keep(runs.flight)); setAcoustics(keep(runs.acoustics)); setRotorHead(keep(runs.rotor_head));
+      setBatteryStudy(keep(runs.battery_study));
       setOptimisation(runs.optimisation || null);
       setRanWith((w) => ({ ...Object.fromEntries(Object.entries(runs).map(([k, r]) => [k, configKey(r.config)])), ...w }));
       // a new drone project starts from the vehicle type chosen when it was created
@@ -214,16 +218,17 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
         ? { ...stored.config, vehicle: { ...stored.config.vehicle, configuration: initialVehicle } } : stored.config);
     } catch (e) { setError(e.message); }
   }, [simulation?.id, initialVehicle]);
-  useEffect(() => { setPerformance(null); setFlight(null); setAcoustics(null); setRotorHead(null); load(); }, [load]);
+  useEffect(() => { setPerformance(null); setFlight(null); setAcoustics(null); setRotorHead(null); setBatteryStudy(null); load(); }, [load]);
 
   const dirty = useMemo(() => record && config && configKey(record.config) !== configKey(config), [record, config]);
   // every drone run takes a few seconds: a missing result is computed when the page opens, later changes wait for the button
   const headView = view === 'vehicle' && lens === 'rotor_head' && Boolean(HELICOPTER_LAYOUTS[config?.vehicle?.configuration]);
-  const current = view === 'control' ? 'flight' : view === 'acoustics' ? 'acoustics' : headView ? 'rotor_head' : 'performance';
+  const studyView = view === 'propulsion' && powerLens === 'battery';
+  const current = view === 'control' ? 'flight' : view === 'acoustics' ? 'acoustics' : headView ? 'rotor_head' : studyView ? 'battery_study' : 'performance';
   const canRun = view !== 'structure' || Boolean(config?.vehicle?.arm_tube);
   const actRef = useRef(null);
-  useAutoRun({ scope: `${simulation?.id}:${view}`, open: canRun, ready: Boolean(config), busy,
-    hasResult: Boolean(view === 'structure' ? performance?.summary?.frame_modes : { flight, acoustics, performance, rotor_head: rotorHead }[current]), inputs: config,
+  useAutoRun({ scope: `${simulation?.id}:${view}${studyView ? ':battery' : ''}`, open: canRun, ready: Boolean(config), busy,
+    hasResult: Boolean(view === 'structure' ? performance?.summary?.frame_modes : { flight, acoustics, performance, rotor_head: rotorHead, battery_study: batteryStudy }[current]), inputs: config,
     run: (options) => actRef.current?.(current, options) });
   // the other versions' propeller geometry is not at hand here: their missing results are computed by opening them
   const versionsCompare = useSectionCompare({ context, section: 'drone', action: current, computable: false });
@@ -249,6 +254,7 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
       if (!auto && (dirty || record.revision == null)) await save();
       if (kind === 'acoustics') setAcoustics(await request(`/v2/simulations/${simulation.id}/drone/acoustics`, body));
       else if (kind === 'rotor_head') setRotorHead(await request(`/v2/simulations/${simulation.id}/drone/rotor_head`, body));
+      else if (kind === 'battery_study') setBatteryStudy(await request(`/v2/simulations/${simulation.id}/drone/battery_study`, body));
       else if (kind === 'flight') { const out = await request(`/v2/simulations/${simulation.id}/drone/flight`, { ...body, compare }); setFlightPrevious(flight); setFlight(out); setFlightShown(null); }
       else setPerformance(await request(`/v2/simulations/${simulation.id}/drone/performance`, body));
       setRanWith((w) => ({ ...w, [kind]: configKey(config) }));
@@ -282,7 +288,7 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
   const summary = performance?.summary;
   const masses = performance?.vehicle?.mass_breakdown_kg;
   const parametric = p.source === 'parametric';
-  const runKind = view === 'control' ? 'flight' : view === 'acoustics' ? 'acoustics' : 'performance';
+  const runKind = view === 'control' ? 'flight' : view === 'acoustics' ? 'acoustics' : studyView ? 'battery_study' : 'performance';
   const ac = config.acoustics || { distance_m: 10, speed_m_s: 0, tripped: false, trailing_edge_thickness_pct: 0 };
   const setAc = (key, value) => setConfig((cfg) => ({ ...cfg, acoustics: { ...ac, [key]: value } }));
 
@@ -418,6 +424,7 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
           illustrative LiPo shape: replace them with your cell's datasheet.</p>
       </>}
     </> },
+    { ...batteryStudySection({ study: config.battery_study, battery: b, result: batteryStudy, setStudy: (next) => setConfig((cfg) => ({ ...cfg, battery_study: next })) }), show: !HELICOPTER_LAYOUTS[v.configuration] },
   ].filter((x) => x.show);
   const lqr = (c.architecture || 'cascade') === 'lqr';
   const lg = c.lqr_goals || {};
@@ -532,6 +539,7 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
       {flightCharts(flight, versionsCompare)}
     </> : <ReadyCard title="Ready to simulate the flight" detail="The closed-loop response to the scenario, the margins and the motor commands."
       estimate="A few seconds" runLabel="Simulate" onRun={() => act('flight')} busy={busy} />)
+    : studyView ? <BatteryStudyCentre result={batteryStudy} busy={busy} onRun={() => act('battery_study')} />
     : (performance ? <>
       <dl className="m-0 grid grid-cols-2 gap-4 rounded-lg border border-nv-line p-4 lg:grid-cols-4">
         <Metric label="Hover endurance" value={formatValue(summary.hover_endurance_min, 3)} unit="min" sub={`battery ${formatValue(summary.hover_current_a, 3)} A`} />
@@ -656,7 +664,7 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
       </>} />;
   }
 
-  const notes = (view === 'control' ? flight?.notes : view === 'acoustics' ? acoustics?.notes : performance?.notes) || [];
+  const notes = (view === 'control' ? flight?.notes : view === 'acoustics' ? acoustics?.notes : studyView ? batteryStudy?.notes : performance?.notes) || [];
   const titles = { vehicle: 'System · vehicle', propulsion: 'Power · motor and battery', control: 'Dynamics · flight control', acoustics: 'Acoustics · vehicle noise' };
   const sections = view === 'propulsion' ? powerSections : view === 'acoustics' ? acousticsSections : heliControl
     ? [...helicopterSections({ hc: config.helicopter_control || {}, setHc: (next) => setConfig((cfg) => ({ ...cfg, helicopter_control: next })), head: config.rotor_head || {},
@@ -672,13 +680,19 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
       ? <RunCard title="Latest noise" when="" stale={outdated('acoustics', acoustics)} onRun={() => act('acoustics')} empty="Not run yet."
         metrics={acoustics ? [['Loudest', formatValue(acoustics.values.overall_dba, 3), 'dBA'], ['Below', formatValue(acoustics.values.below_dba, 3), 'dBA'],
           ['Tones', formatValue(acoustics.values.tonal_dba, 3), 'dBA']] : null} />
+      : studyView ? <RunCard title="Latest trade study" when="" stale={outdated('battery_study', batteryStudy)} onRun={() => act('battery_study')} empty="Not run yet."
+        metrics={batteryStudy?.best ? [['Best', formatValue(batteryStudy.best.endurance_min, 3), 'min'], ['Pack', `${batteryStudy.best.cells}S`, formatValue(batteryStudy.best.capacity_mah, 4)],
+          ['Now', formatValue(batteryStudy.design.endurance_min, 3), 'min']] : null} />
       : runCard;
+  const powerViews = view === 'propulsion' && !heli ? [['performance', 'Performance'], ['battery', 'Battery trade study']] : null;
   return <SheetLayout
     header={<SectionHeader title={titles[view]} context={context} kind="drone" busy={busy} dirty={dirty}
       onSave={() => save().catch((e) => setError(e.message))} onOptimise={onOpenWorkflow ? optimise : null}
-      runLabel={runKind === 'flight' ? 'Simulate' : runKind === 'acoustics' ? 'Compute noise' : 'Compute performance'} onRun={() => act(runKind)} auto="open"
-      hasResult={Boolean({ flight, acoustics, performance }[runKind])} compare={versionsCompare} />}
-    title={{ propulsion: 'Motor and battery', acoustics: 'Noise', control: 'Flight control' }[view]} sections={sections} open={openId} onOpen={setSheetOpen}
+      runLabel={runKind === 'flight' ? 'Simulate' : runKind === 'acoustics' ? 'Compute noise' : runKind === 'battery_study' ? 'Compute trade study' : 'Compute performance'} onRun={() => act(runKind)} auto="open"
+      hasResult={Boolean({ flight, acoustics, performance, battery_study: batteryStudy }[runKind])} compare={studyView ? null : versionsCompare} />}
+    title={{ propulsion: 'Motor and battery', acoustics: 'Noise', control: 'Flight control' }[view]} sections={sections} open={openId}
+    onOpen={(id) => { setSheetOpen(id); if (id === 'trade_study') setPowerLens('battery'); }}
+    views={powerViews} view={powerLens} onView={setPowerLens}
     centre={<>{error && <Notice tone="err">{error}</Notice>}{centre}</>}
     side={<>
       {pageRun}
@@ -686,7 +700,10 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
       {viewport}
       {heliControl && <HelicopterLoopPanel design={heliTuning.design} error={heliTuning.designError} />}
       {view === 'acoustics' && acoustics && <SourceTable sources={acoustics.spectrum.sources} />}
-      {view === 'propulsion' && summary && card('At hover', [['current', `${formatValue(summary.hover_current_a, 3)} A`], ['electrical power', `${formatValue(summary.hover_power_w, 3)} W`],
+      {studyView && <BatteryStudySide result={batteryStudy} battery={b} card={card}
+        onUse={(best) => setConfig((cfg) => ({ ...cfg, battery: { ...cfg.battery, cells: best.cells, capacity_mah: best.capacity_mah,
+          ...(cfg.battery.mass_kg ? { mass_kg: best.battery_mass_kg } : {}) } }))} />}
+      {view === 'propulsion' && !studyView && summary && card('At hover', [['current', `${formatValue(summary.hover_current_a, 3)} A`], ['electrical power', `${formatValue(summary.hover_power_w, 3)} W`],
         ['full-throttle current', `${formatValue(summary.full_throttle_current_a, 3)} A`], ['battery energy', `${formatValue(summary.battery_energy_wh, 3)} Wh`]])}
       {view === 'propulsion' && heli && (rotorHead?.forward_summary ? <ForwardCard summary={rotorHead.forward_summary} title="Helicopter (rotor head)" />
         : card('Helicopter (rotor head)', [], 'Compute the rotor head in System · Rotor head for the power with the tail rotor, the gear and the forward-flight envelope.'))}

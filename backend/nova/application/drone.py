@@ -12,7 +12,16 @@ import numpy as np
 
 from nova.blocks import drone as drone_blocks
 from nova.blocks.catalog import BLOCKS
-from nova.physics import control, drone, drone_dynamics, gazebo, helicopter, rotors, vtol
+from nova.physics import (
+    control,
+    drone,
+    drone_dynamics,
+    drone_sizing,
+    gazebo,
+    helicopter,
+    rotors,
+    vtol,
+)
 from nova.physics.helicopter_dynamics import CONTROL as HELICOPTER_CONTROL
 from nova.physics.sections import SYNTHETIC_SECTIONS
 
@@ -37,6 +46,9 @@ class DroneServiceError(ValueError):
 
 
 ACOUSTICS = {'distance_m': 10.0, 'speed_m_s': 0.0, 'tripped': False, 'trailing_edge_thickness_pct': 0.0}
+# battery trade study: cells in series and capacity ranges (None: around the current pack), the limits of a point
+BATTERY_STUDY = {'cells_min': None, 'cells_max': None, 'capacity_min_mah': None, 'capacity_max_mah': None, 'capacity_steps': 7,
+                 'max_discharge_c': 25.0, 'esc_max_current_a': None, 'min_thrust_to_weight': 2.0}
 
 
 def WING_DEFAULTS():
@@ -50,7 +62,8 @@ def default():
             'motor': copy.deepcopy(BLOCKS['drone_motor']['defaults']), 'battery': copy.deepcopy(BLOCKS['drone_battery']['defaults']),
             'vehicle': copy.deepcopy(BLOCKS['multirotor']['defaults']), 'control': copy.deepcopy(BLOCKS['flight_controller']['defaults']),
             'scenario': dict(SCENARIO), 'acoustics': dict(ACOUSTICS), 'wing': WING_DEFAULTS(), 'rotor_head': copy.deepcopy(helicopter.HEAD),
-            'helicopter_control': copy.deepcopy(HELICOPTER_CONTROL), 'speeds_m_s': copy.deepcopy(BLOCKS['drone_performance']['defaults']['speeds_m_s'])}
+            'helicopter_control': copy.deepcopy(HELICOPTER_CONTROL), 'speeds_m_s': copy.deepcopy(BLOCKS['drone_performance']['defaults']['speeds_m_s']),
+            'battery_study': dict(BATTERY_STUDY)}
 
 
 def _section(airfoil):
@@ -114,6 +127,31 @@ def performance(config, canonical=None, airfoil=None):
             'notes': notes + out['notes'] + (cruise['notes'] if cruise else []),
             'vehicle': {k: vehicle[k] for k in ('configuration', 'label', 'rotors', 'arm_length_m', 'mass_kg', 'mass_breakdown_kg',
                                                  'inertia_kg_m2', 'inertia_estimated')}}
+
+
+def battery_study(config, canonical=None, airfoil=None):
+    """Cells in series × pack capacity with the motor, ESC and propeller of the design: hover endurance, throttle and
+    current, thrust-to-weight and the infeasible points (``nova.physics.drone_sizing.battery_trade``)."""
+    study = {**BATTERY_STUDY, **(config.get('battery_study') or {})}
+    battery = config.get('battery') or {}
+    try:
+        S0, C0 = int(battery.get('cells') or 4), float(battery.get('capacity_mah') or 5000.0)
+        low, high = int(study['cells_min'] or max(1, S0 - 1)), int(study['cells_max'] or S0 + 2)
+        c_low, c_high = float(study['capacity_min_mah'] or 0.5 * C0), float(study['capacity_max_mah'] or 2 * C0)
+        steps = int(study['capacity_steps'] or 7)
+        if not 1 <= low <= high <= 14:
+            raise DroneServiceError('Cells in series: from 1 to 14, the first not above the last')
+        if not 0 < c_low < c_high or not 2 <= steps <= 15:
+            raise DroneServiceError('Capacity: a positive range, the first below the last, in 2–15 steps')
+        spec, notes = propeller_spec(config, canonical, airfoil)
+        motor = drone.motor_record(config.get('motor') or {})
+        out = drone_sizing.battery_trade(config.get('vehicle') or {}, motor, battery, spec, range(low, high + 1),
+                                         np.linspace(c_low, c_high, steps), study.get('max_discharge_c'), study.get('esc_max_current_a'),
+                                         float(study.get('min_thrust_to_weight') or 0.0))
+    except (drone.DroneError, ValueError, KeyError, TypeError) as exc:
+        raise DroneServiceError(str(exc)) from exc
+    out['notes'] = notes + out['notes']
+    return out
 
 
 HELICOPTER_LAYOUTS = {'single': 'single', 'coaxial': 'coaxial', 'tandem': 'tandem'}
