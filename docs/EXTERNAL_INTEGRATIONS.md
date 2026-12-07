@@ -1,7 +1,7 @@
-# PyWake and OpenFAST integrations
+# PyWake, OpenFAST and MBDyn integrations
 
-NOVA includes integration code, not the external scientific programs. Neither
-PyWake nor OpenFAST is a dependency of NOVA's bundled Python runtime. Configure
+NOVA includes integration code, not the external scientific programs. None of
+PyWake, OpenFAST or MBDyn is a dependency of NOVA's bundled Python runtime. Configure
 independently installed software in **Integrations**. The propeller workflow and
 its aerodynamic implementations remain unchanged.
 
@@ -270,3 +270,71 @@ from scientific validation and verify that OpenFAST import needs no system
 Python or OpenFAST installation.
 The exact separately managed PyWake validation environment is recorded locally
 in `.desktop-tools/qualification/integrations/pywake-2.6.20-requirements.txt`.
+
+## MBDyn
+
+MBDyn (multibody dynamics, Politecnico di Milano, GPL 2.1,
+<https://www.mbdyn.org>) is the aeroelastic level of the helicopter rotor head
+for drone projects (single rotor, coaxial, tandem). OpenFAST stays the
+aeroelastic tool for wind turbines. NOVA never links or imports MBDyn: it writes
+a self-contained case (`backend/nova/physics/mbdyn_case.py`), runs the
+configured executable (`backend/nova/adapters/mbdyn.py`) as
+`mbdyn -f rotor.mbd -o rotor`, then a run without aerodynamics
+(`rotor_vacuum.mbd`) for the natural frequencies, and reads the text outputs.
+The run is offered in **System → Rotor head → Aeroelastic check · MBDyn** and as
+the `mbdyn_rotor` workflow block.
+
+Cases: hover, cyclic step, forward flight and ground resonance (hub on the
+landing-gear springs, pushed once). The model: rigid blades on flap and lag
+hinges with springs and lag damper (teetering pair on one hinge), pitch imposed
+at the bearing with δ₃ coupling, strip-theory blade aerodynamics with a C81
+table written from the closed form's linear polar, uniform, Glauert or dynamic
+inflow.
+
+Not modelled: elastic blades, a trim loop (MBDyn flies the closed-form
+collective, so with δ₃ ≠ 0 its thrust is lower), tail rotor and flap stops,
+interaction between the rotors of a coaxial or tandem pair.
+
+### Local installation used for qualification
+
+MBDyn `develop`, commit `5373a64fa0e76f4832f31476031bd2f245066ed2`, built in an
+`archlinux:base-devel` container limited to 2 CPU cores (no system packages
+installed on the host). The build script, install tree and build logs are under
+`~/.local/share/nova-external/mbdyn/develop-5373a64/`. The executable to enter
+in **Integrations → MBDyn** is the wrapper `mbdyn-docker.sh` in that folder:
+it runs the binary in the runtime image `nova-mbdyn:local` (`--cpus=2`) in the
+case directory. It is a local test installation, not a portable NOVA artifact;
+NOVA's package installer neither downloads nor installs MBDyn.
+
+### Verification against the closed form
+
+Reference rotor of the tests (`backend/tests/reference_rotor.py`, figures from
+NASA TM-4446 and TM-4239, see `THIRD_PARTY_DATA.md`):
+
+| Quantity | MBDyn against the closed form |
+|---|---|
+| Hover thrust | +0.5 % |
+| Coning | +3.5 % |
+| Flap frequency | −0.1 % |
+| Lag frequency | −2.6 % |
+| Torque | −8.9 % (the closed form carries κ = 1.15; about +1 % against κ = 1) |
+| Cyclic flapping, gain and phase | 1.083 against 1.061; 88.4° against 84.6° |
+
+These figures were taken before the reference rotor was moved to the cited NASA
+values (blade weight 96 kg instead of 116 kg); the tests check the same
+quantities within their tolerances on the current rotor. Coaxial and tandem
+pairs carry the weight within 0.2 %. Ground resonance: a 2 Hz, 5 % damped gear
+decays, a 3 Hz undamped gear on the regressing-lag crossing grows and is
+reported unstable. On the default 254 mm drone rotor (about 18 000 rpm) thrust
+is −5.5 % and flap frequency −0.2 % against the closed form.
+
+Real-MBDyn tests run when `NOVA_MBDYN` names the executable or wrapper:
+
+```sh
+cd backend
+NOVA_MBDYN=~/.local/share/nova-external/mbdyn/develop-5373a64/mbdyn-docker.sh \
+  python -m pytest tests/test_mbdyn.py
+```
+
+Without it they are skipped; the deck writing and output reading are checked
+against trimmed real outputs in `backend/tests/fixtures/mbdyn/`.

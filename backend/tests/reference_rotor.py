@@ -6,9 +6,10 @@ NASA reports (Work of the US Government, public use permitted):
 - Cross, Brilla, Kufeld, Balough, "The Modern Rotor Aerodynamic Limits Survey: A Report and Data Survey",
   NASA TM-4446, 1993, "Rotors" and "Airframe" tables: 4 blades, diameter 53 ft 8 in, chord 1.73 ft,
   -18 deg equivalent linear twist, first airfoil section at 0.1304 r/R, design rotor speed 257.8 rpm,
-  primary-mission gross weight 16 455 lb.
+  primary-mission gross weight 16 455 lb. https://ntrs.nasa.gov/citations/19940017017
 - Hamade, Kufeld, "Modal Analysis of UH-60A Instrumented Rotor Blades", NASA TM-4239, 1990: blade weight
   211.7 lb; the blade starts at 9.3 % radius, the flap and lead-lag hinges lie inside it.
+  https://ntrs.nasa.gov/citations/19910009739
 
 Simplified here: rectangular blade (no 20 deg swept tip), linear twist, the closed form's linear polar (not the SC1095
 sections). The flap hinge offset is not given in those reports: 4.66 % R is a generic articulated-rotor value
