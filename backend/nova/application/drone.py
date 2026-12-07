@@ -141,6 +141,8 @@ def performance(config, canonical=None, airfoil=None):
         vehicle = _vehicle(config)
         out = drone.performance(vehicle, spec, config.get('speeds_m_s'))
         conditions = _operating_environment(config, vehicle, spec, out)
+        balance = drone_sizing.hover_balance(vehicle, drone.Rotor(spec), out['flight'][0], out['full_throttle'],
+                                             out['summary']['torque_per_thrust_m'])
         wing = {**WING_DEFAULTS(), **(config.get('wing') or {})}
         cruise = None
         if wing.get('enabled'):
@@ -149,8 +151,8 @@ def performance(config, canonical=None, airfoil=None):
     except (drone.DroneError, vtol.VTOLError, ValueError, KeyError) as exc:
         raise DroneServiceError(str(exc)) from exc
     return {'summary': out['summary'], 'flight': out['flight'], 'allocation': out['allocation'], 'failures': out['failures'],
-            'battery_curve': out['battery_curve'], 'vtol': cruise, 'environment': conditions,
-            'notes': notes + out['notes'] + conditions['notes'] + (cruise['notes'] if cruise else []),
+            'battery_curve': out['battery_curve'], 'vtol': cruise, 'environment': conditions, 'balance': balance,
+            'notes': notes + out['notes'] + (balance['notes'] if balance else []) + conditions['notes'] + (cruise['notes'] if cruise else []),
             'vehicle': {k: vehicle[k] for k in ('configuration', 'label', 'rotors', 'arm_length_m', 'mass_kg', 'mass_breakdown_kg',
                                                  'inertia_kg_m2', 'inertia_estimated')}}
 

@@ -302,3 +302,81 @@ def battery_trade(vehicle_config, motor, battery_config, spec, cells=None, capac
             'limits': {'motor_current_a': current_limit, 'max_discharge_c': max_discharge_c, 'min_thrust_to_weight': min_thrust_to_weight},
             'notes': notes}
 
+
+# ------------------------------------------------------------------ mass and balance
+
+def centre_of_gravity(vehicle):
+    """Centre of gravity (x forward, y right, m) from the components: motors and propellers at the rotors, the payload
+    at its offset, the frame, ESCs, avionics and battery at the centre."""
+    masses = vehicle['mass_breakdown_kg']
+    n = len(vehicle['rotors'])
+    each = (masses.get('motors', 0.0) + masses.get('propellers', 0.0)) / n
+    moment = np.zeros(2)
+    for r in vehicle['rotors']:
+        moment += each * np.asarray(r['position_m'][:2])
+    moment += masses.get('payload', 0.0) * np.asarray(vehicle.get('payload_offset_m') or [0.0, 0.0], float)[:2]
+    return moment / vehicle['mass_kg']
+
+
+def hover_balance(vehicle, rotor, hover, top, kappa):
+    """Hover thrusts that hold the vehicle level with its centre of gravity off the thrust centre, each motor's
+    throttle and margin, and the largest offset along the payload direction before a motor reaches full thrust.
+
+    `hover`: the hover row of ``drone.performance`` (loaded battery voltage); `top`: its full-throttle point; `kappa`: the
+    torque per thrust of the propeller in hover. The thrusts solve A·T = [W, −y W, x W, 0] about equal thrusts by the
+    pseudo-inverse of the allocation matrix (Johansen and Fossen 2013, §2.2.1); each rotor's speed and torque follow
+    from the propeller (``rotor.for_thrust``) and the motor voltage from the motor model."""
+    rotors = vehicle['rotors']
+    n = len(rotors)
+    weight = vehicle['mass_kg'] * drone.G
+    cg = centre_of_gravity(vehicle)
+    A = drone.allocation(rotors, kappa)
+    if n < 3 or np.linalg.matrix_rank(A) < 4:
+        return None  # a single, coaxial or tandem rotor trims the offset with its cyclic, not with differential thrust
+    pinv = np.linalg.pinv(A)
+    base = np.full(n, weight / n)
+    target = np.array([weight, -cg[1] * weight, cg[0] * weight, 0.0])
+    thrust = base + pinv @ (target - A @ base)
+    t_max = top['thrust_n']
+    rows, cache = [], {}
+    coaxial = any(r['level'] == 'lower' for r in rotors)
+    for i, (r, T) in enumerate(zip(rotors, thrust)):
+        row = {'rotor': i + 1, 'thrust_n': float(T), 'thrust_share': float(T / t_max), 'margin_n': float(t_max - T)}
+        if T <= 0:
+            rows.append({**row, 'rpm': 0.0, 'throttle': 0.0, 'current_a': None, 'saturated': True})
+            continue
+        key = round(float(T), 6)
+        if key not in cache:
+            try:
+                cache[key] = rotor.for_thrust(float(T), guess=hover['rpm'])
+            except drone.DroneError:
+                cache[key] = None
+        point = cache[key]
+        if point is None or T > t_max:
+            rows.append({**row, 'rpm': None, 'throttle': None, 'current_a': None, 'saturated': True})
+            continue
+        torque = point['torque_nm']
+        if coaxial and r['level'] == 'lower':  # the pair's induced-power increase, as in the trim
+            torque += (drone.COAXIAL_INTERFERENCE - 1) * 2 * T * math.sqrt(T / (2 * rotor.rho * rotor.area)) / (point['rpm'] * math.pi / 30)
+        state = drone.motor_state(vehicle['motor'], point['rpm'], torque)
+        throttle = state['voltage_v'] / hover['battery_voltage_v']
+        rows.append({**row, 'rpm': point['rpm'], 'throttle': throttle, 'current_a': state['current_a'], 'saturated': throttle > 1.0})
+    # thrusts are linear in the offset: T(s) = T0 + s·d along a unit direction u
+    offset = math.hypot(*cg)
+    u = cg / offset if offset > 1e-9 else np.array([1.0, 0.0])
+    d = pinv @ np.array([0.0, -u[1] * weight, u[0] * weight, 0.0])
+    reach = [(t_max - b) / di for b, di in zip(base, d) if di > 1e-12]
+    limit = min(reach) if reach else None
+    saturated = [r['rotor'] for r in rows if r['saturated']]
+    thrusted = [r for r in rows if r['throttle'] is not None]
+    notes = []
+    if saturated:
+        notes.append(f'Motor{"s" if len(saturated) > 1 else ""} {", ".join(map(str, saturated))} saturate{"" if len(saturated) > 1 else "s"} '
+                     f'holding the centre of gravity {offset * 1000:.0f} mm off the thrust centre: move the payload or the battery')
+    elif thrusted and max(r['throttle'] for r in thrusted) > 0.8:
+        notes.append(f'The most loaded motor hovers at {max(r["throttle"] for r in thrusted):.0%} throttle: little left for control')
+    return {'cg_m': [float(cg[0]), float(cg[1])], 'cg_offset_m': offset, 'rows': rows,
+            'thrust_spread_pct': float((thrust.max() - thrust.min()) / (weight / n) * 100),
+            'max_throttle': max((r['throttle'] for r in thrusted), default=None), 'min_margin_n': float(min(t_max - thrust)),
+            'cg_limit_m': limit, 'cg_limit_direction_deg': float(math.degrees(math.atan2(u[1], u[0]))), 'saturated': saturated,
+            'notes': notes}

@@ -152,3 +152,56 @@ def test_wind_holding_is_limited_by_the_tilt(reference, rotor):
 def math_tan30():
     return 3 ** -0.5
 
+
+# ------------------------------------------------------------------ mass and balance
+
+def balanced(offset, rotor, frame=None):
+    vehicle = drone.vehicle_record({**FRAME, **(frame or {}), 'payload_offset_m': offset}, MOTOR, drone.battery_record(PACK))
+    out = drone.performance(vehicle, SPEC, [0.0])
+    return vehicle, out, drone_sizing.hover_balance(vehicle, rotor, out['flight'][0], out['full_throttle'], out['summary']['torque_per_thrust_m'])
+
+
+def test_component_masses_and_centre_of_gravity():
+    vehicle = drone.vehicle_record({**FRAME, 'esc_mass_kg': 0.015, 'avionics_mass_kg': 0.07, 'payload_offset_m': [0.05, -0.02]},
+                                   MOTOR, drone.battery_record(PACK))
+    masses = vehicle['mass_breakdown_kg']
+    assert masses['escs'] == pytest.approx(0.06) and masses['avionics'] == pytest.approx(0.07)
+    assert vehicle['mass_kg'] == pytest.approx(0.45 + 0.2 + 0.24 + 0.048 + 0.5 + 0.06 + 0.07)
+    # the symmetric motors and propellers leave the payload moment alone: x = m_p x_p / M
+    assert drone_sizing.centre_of_gravity(vehicle).tolist() == pytest.approx([0.2 * 0.05 / vehicle['mass_kg'], 0.2 * -0.02 / vehicle['mass_kg']])
+    with pytest.raises(drone.DroneError, match='payload_offset_m'):
+        drone.vehicle_record({**FRAME, 'payload_offset_m': [0.1]}, MOTOR, drone.battery_record(PACK))
+    assert drone.vehicle_record(FRAME, MOTOR, drone.battery_record(PACK))['mass_kg'] == pytest.approx(1.438)  # defaults unchanged
+
+
+def test_quad_balance_by_hand(rotor):
+    vehicle, out, centred = balanced([0.0, 0.0], rotor)
+    assert centred['cg_offset_m'] == pytest.approx(0.0, abs=1e-12) and centred['thrust_spread_pct'] == pytest.approx(0.0, abs=1e-9)
+    assert centred['max_throttle'] == pytest.approx(out['summary']['hover_throttle'], rel=5e-3)  # equal motors: the hover throttle
+    vehicle, out, ahead = balanced([0.05, 0.0], rotor)
+    W, a = vehicle['mass_kg'] * drone.G, 0.225 / 2 ** 0.5
+    x = 0.2 * 0.05 / vehicle['mass_kg']
+    delta = x * W / (4 * a)  # quad X: the front pair carries W/4 + x W / (4a), the rear pair W/4 − x W / (4a)
+    for row, r in zip(ahead['rows'], vehicle['rotors']):
+        expected = W / 4 + (delta if r['position_m'][0] > 0 else -delta)
+        assert row['thrust_n'] == pytest.approx(expected, rel=1e-9)
+    front = [row for row, r in zip(ahead['rows'], vehicle['rotors']) if r['position_m'][0] > 0]
+    rear = [row for row, r in zip(ahead['rows'], vehicle['rotors']) if r['position_m'][0] < 0]
+    assert min(f['throttle'] for f in front) > max(b['throttle'] for b in rear)
+    assert ahead['max_throttle'] == max(f['throttle'] for f in front)
+    # the front motors reach full thrust at x = (T_max − W/4) 4a / W
+    assert ahead['cg_limit_m'] == pytest.approx((out['full_throttle']['thrust_n'] - W / 4) * 4 * a / W, rel=1e-9)
+    assert ahead['cg_limit_direction_deg'] == pytest.approx(0.0) and not ahead['saturated']
+
+
+def test_a_far_payload_saturates_the_motors(rotor):
+    vehicle, out, far = balanced([1.0, 0.0], rotor, {'payload_kg': 1.5})
+    assert far['cg_offset_m'] > far['cg_limit_m']
+    assert far['saturated'] and any('saturate' in n for n in far['notes'])
+    assert all(row['margin_n'] < 0 for row, r in zip(far['rows'], vehicle['rotors']) if r['position_m'][0] > 0 and row['saturated'])
+
+
+def test_single_rotor_has_no_differential_thrust_balance(rotor):
+    vehicle = drone.vehicle_record({**FRAME, 'configuration': 'coaxial'}, MOTOR, drone.battery_record(PACK))
+    out = drone.performance(vehicle, SPEC, [0.0])
+    assert drone_sizing.hover_balance(vehicle, rotor, out['flight'][0], out['full_throttle'], out['summary']['torque_per_thrust_m']) is None

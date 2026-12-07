@@ -11,7 +11,7 @@ import { NoiseCharts, SourceTable } from './acousticsKit.jsx';
 import { announceSectionRun } from '../shell/useSectionStatus.js';
 import { ForwardCard, HELICOPTER_LAYOUTS, RotorHeadCentre, RotorHeadSide, rotorHeadSections } from './RotorHead.jsx';
 import { HelicopterCentre, HelicopterLoopPanel, helicopterSections, useHelicopterTuning } from './HelicopterControl.jsx';
-import { AltitudeChart, BatteryStudyCentre, BatteryStudySide, EnvironmentCard, batteryStudySection, environmentSection } from './DroneSizing.jsx';
+import { AltitudeChart, BalanceCard, BatteryStudyCentre, BatteryStudySide, EnvironmentCard, MassInputs, batteryStudySection, environmentSection } from './DroneSizing.jsx';
 
 // Drone project sections (Vehicle, Propulsion, Control): the drone record of the open version, its performance
 // and its closed-loop flight. The propeller is the one of the Propeller (Design) section, or a parametric one.
@@ -334,7 +334,9 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
       <NumberInput label="Frame" unit="g" scale={1e-3} value={v.frame_mass_kg} onChange={(x) => set('vehicle', 'frame_mass_kg', x)} />
       <NumberInput label="Payload" unit="g" scale={1e-3} value={v.payload_kg} onChange={(x) => set('vehicle', 'payload_kg', x)} />
       <NumberInput label="Propeller (each)" unit="g" scale={1e-3} value={v.propeller_mass_kg} onChange={(x) => set('vehicle', 'propeller_mass_kg', x)} />
-      <p className="m-0 text-xs text-nv-muted">Motors and battery come from the Propulsion section.</p>
+      <MassInputs vehicle={v} set={(key, x) => set('vehicle', key, x)} />
+      <p className="m-0 text-xs text-nv-muted">Motors and battery come from the Propulsion section. ESCs and avionics at 0 are counted in the frame;
+        the payload position moves the centre of gravity off the thrust centre.</p>
       </> },
     { id: 'body', label: 'Body and avionics', summary: `C_D·A ${formatValue(v.drag_area_m2, 3)} m² · ${formatValue(v.avionics_power_w, 3)} W`, content: <>
       <NumberInput label="Drag area C_D·A" unit="m²" value={v.drag_area_m2} onChange={(x) => set('vehicle', 'drag_area_m2', x)} />
@@ -616,6 +618,7 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
     : <>
       <EnvironmentCard result={performance} card={card} />
       {masses && card('Mass breakdown', Object.entries(masses).map(([k, x]) => [k, `${formatValue(x * 1000, 4)} g`]))}
+      <BalanceCard result={performance} card={card} />
       {summary?.rotor_failures_controllable != null && card('Rotor failure tolerance', [['single failures still controllable', `${summary.rotor_failures_controllable} of ${summary.rotors}`]],
         `Available control authority index (Du et al. 2015), intact ${formatValue(summary.control_authority_index, 3)}.`)}
       {card('Control authority at hover', [['roll', `${formatValue(summary.max_roll_moment_nm, 3)} N·m`], ['pitch', `${formatValue(summary.max_pitch_moment_nm, 3)} N·m`], ['yaw', `${formatValue(summary.max_yaw_moment_nm, 3)} N·m`]])}

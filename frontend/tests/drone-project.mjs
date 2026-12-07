@@ -47,16 +47,26 @@ try {
   // operating environment: the largest wind held and hover against altitude; a higher, warmer site thins the air
   await page.getByText('Operating environment', { exact: true }).waitFor();
   await page.getByText(/^Hover endurance against altitude/).first().waitFor();
+  await page.getByText('Balance in hover', { exact: true }).waitFor();
+  // mass and balance: a payload ahead of the thrust centre loads the front motors
+  await page.getByRole('button', { name: 'Masses', exact: true }).click();
+  await page.getByLabel('Payload ahead', { exact: true }).fill('60');
+  await page.getByLabel('Payload ahead', { exact: true }).blur();
   await page.getByRole('button', { name: 'Environment', exact: true }).click();
   await page.getByLabel('Altitude', { exact: true }).fill('2000');
   await page.getByLabel('Temperature from ISA', { exact: true }).fill('15');
   await page.getByLabel('Temperature from ISA', { exact: true }).blur();
   await page.getByRole('button', { name: 'Compute performance', exact: true }).click();
   await page.getByText(/^Air at 2000 m, ISA\+15 °C/).waitFor({ timeout: 90000 });
+  await page.getByText(/^[\d.]+ mm ahead · /).first().waitFor();
+  assert.notEqual(await page.getByText(/^0 mm ahead · /).count(), 1);
   await shot('drone-environment');
   await page.getByLabel('Altitude', { exact: true }).fill('0');
   await page.getByLabel('Temperature from ISA', { exact: true }).fill('0');
   await page.getByLabel('Temperature from ISA', { exact: true }).blur();
+  await page.getByRole('button', { name: 'Masses', exact: true }).click();
+  await page.getByLabel('Payload ahead', { exact: true }).fill('0');
+  await page.getByLabel('Payload ahead', { exact: true }).blur();
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export to Gazebo (SDF)', exact: true }).click();
   assert.equal((await download).suggestedFilename(), 'nova_drone.sdf');

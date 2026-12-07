@@ -372,12 +372,15 @@ BLOCKS = {
                                 'rate_c': 0.2, 'cutoff_v': 3.3}}),
     'multirotor': dict(
         family='specific', category='Drone', label='Multirotor vehicle',
-        description='Rotor layout (single, coaxial, quad, hexa, octo in X or +, Y6, X8), arm length, masses, body drag area, '
+        description='Rotor layout (single, coaxial, quad, hexa, octo in X or +, Y6, X8), arm length, masses (ESCs and avionics '
+                    'apart from the frame when given, payload offset from the thrust centre), body drag area, '
                     'avionics power and ESC efficiency; inertia estimated from the layout when not given.',
         inputs=[port('motor', 'motor'), port('battery', 'battery')],
         outputs=[port('vehicle', 'vehicle'), port('table', 'table'), port('values', 'record')],
         defaults={'configuration': 'quad_x', 'arm_length_m': 0.225, 'frame_mass_kg': 0.45, 'payload_kg': 0.2,
                   'propeller_mass_kg': 0.012, 'drag_area_m2': 0.02, 'avionics_power_w': 5.0, 'esc_efficiency': 0.95,
+                  # 0: counted in the frame mass; the payload offset [x forward, y right] moves the centre of gravity
+                  'esc_mass_kg': 0.0, 'avionics_mass_kg': 0.0, 'payload_offset_m': [0.0, 0.0],
                   # illustrative roll-wrapped carbon tube: replace with the arm's data (empty: no arm vibration check)
                   'arm_tube': {'outer_diameter_m': 0.016, 'wall_m': 0.001, 'E_pa': 70e9, 'density_kg_m3': 1600.0},
                   'inertia_kg_m2': None}),

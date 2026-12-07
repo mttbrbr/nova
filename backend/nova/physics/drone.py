@@ -449,18 +449,25 @@ def full_throttle(rotor, motor, voltage_v, V_n=0.0, V_t=0.0):
 # ------------------------------------------------------------------ vehicle
 
 def vehicle_record(config, motor, battery):
+    """The vehicle: layout, component masses (frame, payload, motors, propellers, ESCs, avionics, battery), inertia and
+    drag. `esc_mass_kg` (each) and `avionics_mass_kg` are 0 when counted in the frame; `payload_offset_m` [x forward, y right]
+    places the payload off the thrust centre (the mass and balance budget, ``drone_sizing.hover_balance``)."""
     configuration = config.get('configuration', 'quad_x')
     rotor_list = layout(configuration, config.get('arm_length_m', 0.0))
     n = len(rotor_list)
-    for key in ('frame_mass_kg', 'payload_kg', 'drag_area_m2', 'avionics_power_w', 'propeller_mass_kg'):
+    for key in ('frame_mass_kg', 'payload_kg', 'drag_area_m2', 'avionics_power_w', 'propeller_mass_kg', 'esc_mass_kg', 'avionics_mass_kg'):
         value = config.get(key, 0.0)
         if not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
             raise DroneError(f'{key} must be a non-negative number')
+    offset = config.get('payload_offset_m') or [0.0, 0.0]
+    if not isinstance(offset, (list, tuple)) or len(offset) != 2 or not all(isinstance(x, (int, float)) and math.isfinite(x) for x in offset):
+        raise DroneError('payload_offset_m must be [x forward, y right] in metres')
     esc = config.get('esc_efficiency', 0.95)
     if not 0 < esc <= 1:
         raise DroneError('esc_efficiency must be in (0, 1]')
     masses = {'frame': config.get('frame_mass_kg', 0.0), 'payload': config.get('payload_kg', 0.0),
-              'motors': n * motor['mass_kg'], 'propellers': n * config.get('propeller_mass_kg', 0.0), 'battery': battery['mass_kg']}
+              'motors': n * motor['mass_kg'], 'propellers': n * config.get('propeller_mass_kg', 0.0), 'battery': battery['mass_kg'],
+              'escs': n * (config.get('esc_mass_kg') or 0.0), 'avionics': config.get('avionics_mass_kg') or 0.0}
     total = sum(masses.values())
     if total <= 0:
         raise DroneError('The vehicle has no mass')
@@ -479,7 +486,7 @@ def vehicle_record(config, motor, battery):
             'arm_length_m': arm, 'mass_kg': total, 'mass_breakdown_kg': masses, 'inertia_kg_m2': [float(v) for v in inertia],
             'inertia_estimated': estimated, 'drag_area_m2': config.get('drag_area_m2', 0.0),
             'avionics_power_w': config.get('avionics_power_w', 0.0), 'esc_efficiency': esc, 'motor': motor, 'battery': battery,
-            'arm_tube': config.get('arm_tube')}
+            'arm_tube': config.get('arm_tube'), 'payload_offset_m': [float(x) for x in offset]}
 
 
 def _flight_point(vehicle, rotor, V, guess=None, climb=0.0):

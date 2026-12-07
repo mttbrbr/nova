@@ -124,6 +124,32 @@ export function EnvironmentCard({ result, card }) {
   `${formatValue(env.altitude_m, 4)} m, ${formatValue(air.temperature_c, 3)} °C (ISA${signed(env.temperature_offset_c)}). Steady wind: no gusts, no reserve for control.`, !wind.holds);
 }
 
+// Mass inputs beside frame, payload and propeller (System · Masses): ESCs and avionics apart from the frame, the payload position.
+export function MassInputs({ vehicle, set }) {
+  const offset = vehicle.payload_offset_m || [0, 0];
+  return <>
+    <NumberInput label="ESC (each)" unit="g" scale={1e-3} value={vehicle.esc_mass_kg ?? 0} onChange={(x) => set('esc_mass_kg', x ?? 0)} />
+    <NumberInput label="Avionics" unit="g" scale={1e-3} value={vehicle.avionics_mass_kg ?? 0} onChange={(x) => set('avionics_mass_kg', x ?? 0)} />
+    <NumberInput label="Payload ahead" unit="mm" scale={1e-3} value={offset[0]} onChange={(x) => set('payload_offset_m', [x ?? 0, offset[1]])} />
+    <NumberInput label="Payload right" unit="mm" scale={1e-3} value={offset[1]} onChange={(x) => set('payload_offset_m', [offset[0], x ?? 0])} />
+  </>;
+}
+
+// Hover with the centre of gravity off the thrust centre: each motor's throttle (colours as the disks), the offset and its limit.
+export function BalanceCard({ result, card }) {
+  const b = result?.balance;
+  if (!b) return null;
+  const s = result.summary;
+  return card('Balance in hover', [
+    ['centre of gravity', `${formatValue(b.cg_m[0] * 1000, 3)} mm ahead · ${formatValue(b.cg_m[1] * 1000, 3)} mm right`],
+    ['limit before a motor saturates', b.cg_limit_m == null ? '—' : `${formatValue(b.cg_limit_m * 1000, 3)} mm at ${formatValue(b.cg_limit_direction_deg, 3)}°`, b.saturated.length > 0],
+    ['thrust / weight', formatValue(s.thrust_to_weight, 3)],
+    ...b.rows.map((r, i) => [`motor ${r.rotor}`, r.throttle == null ? 'saturated' : `${formatValue(r.throttle * 100, 3)} % · margin ${formatValue(r.margin_n, 3)} N`,
+      r.saturated, rotorColor(i)])],
+  'Thrusts by the pseudo-inverse of the allocation matrix, level hover; margin to full-throttle thrust. Frame, ESCs, avionics and battery at the centre.',
+  b.saturated.length > 0);
+}
+
 export function AltitudeChart({ result, color }) {
   const rows = result?.environment?.altitude;
   if (!rows || rows.length < 2) return null;
