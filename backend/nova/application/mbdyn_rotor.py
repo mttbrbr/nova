@@ -3,6 +3,11 @@
 Builds the MBDyn case (``nova.physics.mbdyn_case``) from the blade, the rotor-head settings and the vehicle mass, runs it
 through the MBDyn integration configured in Settings → Integrations (``nova.adapters.mbdyn``; MBDyn is GPL 2.1 software
 installed independently and only executed) and compares the results with ``nova.physics.helicopter.analyse``.
+
+Trim: in hover, cyclic and forward flight the collective is adjusted until the rotors carry the closed-form thrust (the
+weight share of each rotor) within ``trim_tolerance_pct``. First step from the blade-element–momentum slope in hover
+(uniform inflow, Leishman ch. 3): dC_T/dθ₇₅ = (σa/6) / (1 + σa/(16 λ)); then secant steps on the MBDyn runs. The cyclic is
+left as given (the flapping is what is compared); the ground-resonance case is not trimmed.
 """
 import json
 import math
@@ -12,7 +17,9 @@ import uuid
 from nova.physics import helicopter, mbdyn_case
 
 OPTIONS = {'case': 'hover', 'revolutions': None, 'steps_per_revolution': 72, 'cyclic_deg': [0.0, 2.0], 'inflow': 'uniform',
-           'segments': 4, 'gauss_points': 5, 'timeout_seconds': 1800.0, 'integration_id': ''}
+           'segments': 4, 'gauss_points': 5, 'timeout_seconds': 1800.0, 'integration_id': '',
+           'trim': True, 'trim_tolerance_pct': 1.0, 'trim_runs': 5}
+TRIMMED = ('hover', 'cyclic', 'forward')
 CASE_LABELS = {'hover': 'Hover', 'cyclic': 'Cyclic step', 'forward': 'Forward flight', 'ground_resonance': 'Ground resonance'}
 
 
@@ -40,27 +47,58 @@ def options(raw):
     if o['case'] == 'cyclic' and not any(cyclic):
         raise MBDynRunError('Give a cyclic pitch for the cyclic case')
     o['cyclic_deg'] = [float(x) for x in cyclic]
+    tolerance, runs = o.get('trim_tolerance_pct'), o.get('trim_runs')
+    if isinstance(tolerance, bool) or not isinstance(tolerance, (int, float)) or not 0.1 <= tolerance <= 10:
+        raise MBDynRunError('trim_tolerance_pct must be 0.1–10')
+    if isinstance(runs, bool) or not isinstance(runs, int) or not 2 <= runs <= 10:
+        raise MBDynRunError('trim_runs must be 2–10')
+    o['trim'] = bool(o.get('trim'))
     return o
+
+
+def thrust_slope(values, head, density, radius_m):
+    """dT/dθ₇₅ (N/rad) of one rotor in hover, blade element and uniform momentum inflow: (σa/6)/(1 + σa/(16 λ)) ρA(ΩR)²."""
+    a = helicopter.settings(head)['lift_slope_per_rad']
+    sigma, lam = values['solidity'], max(values['inflow_ratio'], 1e-3)
+    return sigma * a / 6 / (1 + sigma * a / (16 * lam)) * density * math.pi * radius_m**2 * values['tip_speed_m_s']**2
+
+
+def next_collective(history, target, slope):
+    """Next collective (rad) from the runs so far [(θ, thrust)]: secant on the last two, else the given slope."""
+    theta, thrust = history[-1]
+    if len(history) > 1:
+        (t0, f0), (t1, f1) = history[-2], history[-1]
+        if abs(t1 - t0) > 1e-9 and (f1 - f0) / (t1 - t0) > 0.1 * slope:
+            slope = (f1 - f0) / (t1 - t0)
+    step = (target - thrust) / slope
+    return theta + max(-math.radians(4), min(math.radians(4), step))
 
 
 def _pct(a, b):
     return (a - b) / abs(b) * 100 if a is not None and b not in (None, 0) else None
 
 
-def comparison(result, closed, case, omega):
-    """Rows quantity · MBDyn · closed form · difference (%)."""
-    rows = [('thrust_n', 'Thrust per rotor', 'N', result['thrust_n'], closed['thrust_per_rotor_n']),
-            ('torque_nm', 'Rotor torque', 'N·m', result['torque_nm'], closed['main_rotor_torque_nm']),
-            ('power_w', 'Rotor power', 'W', result['power_w'], closed['main_rotor_torque_nm'] * omega),
-            ('coning_deg', 'Coning', '°', result['coning_deg'], closed['coning_deg']),
-            ('flap_frequency_per_rev', 'Flap frequency', '/rev', result.get('flap_frequency_per_rev'), closed['flap_frequency_per_rev']),
+def comparison(result, closed, case, omega, forward=None):
+    """Rows quantity · MBDyn · closed form · difference (%). The natural frequencies are those without aerodynamics (the
+    run that measures them has none: no aerodynamic stiffening by δ₃). In forward flight the reference is the closed-form
+    trim at the same speed, rotor alone and cyclic held at zero (``helicopter.trim_forward`` row `forward`)."""
+    ref = closed
+    if forward:
+        ref = {**closed, 'thrust_per_rotor_n': forward['thrust_per_rotor_n'], 'main_rotor_torque_nm': forward['main_rotor_torque_nm'],
+               'coning_deg': forward['coning_deg'], 'longitudinal_flapping_deg': forward['a1_deg'], 'lateral_flapping_deg': forward['b1_deg']}
+    rows = [('thrust_n', 'Thrust per rotor', 'N', result['thrust_n'], ref['thrust_per_rotor_n']),
+            ('torque_nm', 'Rotor torque', 'N·m', result['torque_nm'], ref['main_rotor_torque_nm']),
+            ('power_w', 'Rotor power', 'W', result['power_w'], ref['main_rotor_torque_nm'] * omega),
+            ('coning_deg', 'Coning', '°', result['coning_deg'], ref['coning_deg']),
+            ('flap_frequency_per_rev', 'Flap frequency (no aerodynamics)', '/rev', result.get('flap_frequency_per_rev'),
+             closed.get('flap_frequency_no_coupling_per_rev', closed['flap_frequency_per_rev'])),
             ('lag_frequency_per_rev', 'Lag frequency', '/rev', result.get('lag_frequency_per_rev'), closed['lag_frequency_per_rev'])]
     if case == 'cyclic':
         rows += [('flapping_per_cyclic', 'Flapping per cyclic', '°/°', result.get('flapping_per_cyclic'), closed['flapping_per_cyclic']),
                  ('flap_phase_lag_deg', 'Flapping phase lag', '°', result.get('flap_phase_lag_deg'), closed['flap_phase_lag_deg'])]
     if case == 'forward':
-        rows += [('longitudinal_flapping_deg', 'Longitudinal flapping a₁', '°', -result['flap_1c_deg'], closed['longitudinal_flapping_deg']),
-                 ('lateral_flapping_deg', 'Lateral flapping b₁', '°', -result['flap_1s_deg'], closed['lateral_flapping_deg'])]
+        rows += [('longitudinal_flapping_deg', 'Longitudinal flapping a₁', '°', -result['flap_1c_deg'], ref['longitudinal_flapping_deg']),
+                 ('lateral_flapping_deg', 'Lateral flapping b₁', '°', -result['flap_1s_deg'], ref['lateral_flapping_deg'])]
     return [{'key': k, 'label': label, 'unit': unit, 'mbdyn': a, 'closed_form': b, 'difference_pct': _pct(a, b)}
             for k, label, unit, a, b in rows if a is not None or b is not None]
 
@@ -80,28 +118,61 @@ def run(blade, head, mass_kg, layout, density, raw_options, *, cancelled=None):
         raise MBDynRunError(str(exc)) from exc
     root = database.DB_PATH.parent / 'external-runs' / str(uuid.uuid4())
     source = root / 'mbdyn_source'
-    diverged = False
-    try:
-        info = mbdyn_case.write(source, blade, head, mass_kg, layout, density=density, case=o['case'], revolutions=o['revolutions'],
-                                steps_per_revolution=int(o['steps_per_revolution']), cyclic_deg=o['cyclic_deg'], inflow=o['inflow'],
-                                segments=int(o['segments']), gauss_points=int(o['gauss_points']), closed=closed)
-        case = {'case_directory': str(source), 'case': o['case'], 'timeout_seconds': float(o['timeout_seconds'])}
+
+    def once(collective_deg):
+        diverged = False
         try:
-            output = execute_adapter(get('mbdyn'), configuration(record), case, root, cancelled=cancelled)
-            result = mbdyn_case.results_from_texts(output['data']['texts'], json.loads(output['data']['info']))
-            program, directory = output['provenance']['program'].get('version'), output['working_directory']
-        except ProcessFailure as exc:
-            # an unstable ground resonance diverges until the solver stops: what was written up to then is the answer
-            directory = getattr(exc, 'working_directory', None)
-            if o['case'] != 'ground_resonance' or not directory:
-                raise
-            result = mbdyn_case.read_results(directory)
-            diverged, program = True, record.get('probe', {}).get('version')
-    except (AdapterError, ProcessFailure, mbdyn_case.MBDynCaseError, OSError) as exc:
-        raise MBDynRunError(f'MBDyn run failed: {exc}') from exc
-    finally:
-        shutil.rmtree(source, ignore_errors=True)
+            info = mbdyn_case.write(source, blade, head, mass_kg, layout, density=density, case=o['case'], revolutions=o['revolutions'],
+                                    steps_per_revolution=int(o['steps_per_revolution']), cyclic_deg=o['cyclic_deg'], inflow=o['inflow'],
+                                    segments=int(o['segments']), gauss_points=int(o['gauss_points']), closed=closed,
+                                    collective_deg=collective_deg)
+            case = {'case_directory': str(source), 'case': o['case'], 'timeout_seconds': float(o['timeout_seconds'])}
+            try:
+                output = execute_adapter(get('mbdyn'), configuration(record), case, root, cancelled=cancelled)
+                result = mbdyn_case.results_from_texts(output['data']['texts'], json.loads(output['data']['info']))
+                program, directory = output['provenance']['program'].get('version'), output['working_directory']
+            except ProcessFailure as exc:
+                # an unstable ground resonance diverges until the solver stops: what was written up to then is the answer
+                directory = getattr(exc, 'working_directory', None)
+                if o['case'] != 'ground_resonance' or not directory:
+                    raise
+                result = mbdyn_case.read_results(directory)
+                diverged, program = True, record.get('probe', {}).get('version')
+        except (AdapterError, ProcessFailure, mbdyn_case.MBDynCaseError, OSError) as exc:
+            raise MBDynRunError(f'MBDyn run failed: {exc}') from exc
+        finally:
+            shutil.rmtree(source, ignore_errors=True)
+        return info, result, program, directory, diverged
+
     values = closed['values']
+    rotors = 1 if layout == 'single' else 2
+    forward = None
+    if o['case'] == 'forward':
+        speed = float(helicopter.settings(head).get('forward_speed_m_s') or 0.0)
+        try:
+            forward = helicopter.trim_forward(blade, head, mass_kg, layout, 0.0, density, [speed], closed)['rows'][-1]
+        except helicopter.HelicopterError as exc:
+            raise MBDynRunError(str(exc)) from exc
+    reference_collective = forward['collective_deg'] if forward else values['collective_hover_deg']
+    target = (forward or values)['thrust_per_rotor_n'] * rotors
+    # forward flight starts from the closed-form trim collective at that speed
+    info, result, program, directory, diverged = once(forward['collective_deg'] if forward else None)
+    trim = None
+    if o['trim'] and o['case'] in TRIMMED:
+        h = helicopter.settings(head)
+        low, high = math.radians(h['collective_min_deg']), math.radians(h['collective_max_deg'])
+        slope = thrust_slope(values, head, density, info['radius_m']) * rotors
+        history = [(math.radians(info['collective_deg']), result['thrust_total_n'])]
+        while abs(history[-1][1] - target) > o['trim_tolerance_pct'] / 100 * target and len(history) < o['trim_runs']:
+            theta = min(high, max(low, next_collective(history, target, slope)))
+            if abs(theta - history[-1][0]) < 1e-6:
+                break
+            info, result, program, directory, diverged = once(math.degrees(theta))
+            history.append((theta, result['thrust_total_n']))
+        error = (history[-1][1] - target) / target * 100
+        trim = {'converged': abs(error) <= o['trim_tolerance_pct'], 'collective_deg': math.degrees(history[-1][0]),
+                'thrust_error_pct': error, 'target_thrust_n': target,
+                'runs': [{'collective_deg': math.degrees(t), 'thrust_n': f} for t, f in history]}
     omega = values['rotor_rpm'] * math.pi / 30
     notes = [f'MBDyn {program or ""} ({CASE_LABELS[o["case"]].lower()}): rigid blades on the flap '
              f'and lag hinges with their springs and damper, pitch imposed at the bearing, strip-theory aerodynamics with the closed '
@@ -109,6 +180,13 @@ def run(blade, head, mass_kg, layout, density, raw_options, *, cancelled=None):
              'steps, means and flapping harmonics over the last one. Natural frequencies from a run without aerodynamics.',
              'The closed-form torque includes the induced-power factor κ = 1.15; MBDyn\'s uniform momentum inflow does not (κ = 1), '
              'so its torque and power are lower by about 0.15 of the induced power.']
+    if trim:
+        notes.insert(0, f'Trimmed in {len(trim["runs"])} MBDyn runs: collective {trim["collective_deg"]:.3g}° '
+                        f'(closed form {reference_collective:.3g}°), thrust {trim["thrust_error_pct"]:+.2g} % from the '
+                        f'{"weight" if o["case"] == "hover" else "closed-form thrust"}'
+                        + ('' if trim['converged'] else f' — NOT within {o["trim_tolerance_pct"]:g} %: check the collective range'))
+    elif o['case'] in TRIMMED:
+        notes.insert(0, f'Not trimmed: MBDyn flies the closed-form collective {values["collective_hover_deg"]:.3g}°')
     if layout in ('coaxial', 'tandem'):
         notes.append('Each rotor of the pair has its own momentum inflow in MBDyn: the interference between the rotors is not modelled')
     if layout == 'single':
@@ -126,7 +204,15 @@ def run(blade, head, mass_kg, layout, density, raw_options, *, cancelled=None):
         else:
             notes.append(f'Ground resonance: the body–lag motion {"decays" if gr["stable"] else "GROWS"} at '
                          f'{abs(gr["growth_rate_1_s"]):.3g} 1/s after the push (rotor at {values["rotor_rpm"]:.0f} rpm)')
-    return {'case': o['case'], 'options': o, 'mbdyn': result, 'closed_form': {k: values.get(k) for k in info['closed_form']},
-            'comparison': [row for row in comparison(result, values, o['case'], omega) if not diverged or 'frequency' in row['key']],
+    comparison_rows = [row for row in comparison(result, values, o['case'], omega, forward) if not diverged or 'frequency' in row['key']]
+    if trim:
+        comparison_rows.insert(0, {'key': 'collective_deg', 'label': 'Collective in trim θ₇₅', 'unit': '°', 'mbdyn': trim['collective_deg'],
+                                   'closed_form': reference_collective,
+                                   'difference_pct': _pct(trim['collective_deg'], reference_collective)})
+    if forward:
+        notes.append(f'Forward flight: the closed form is its trim at {forward["speed_m_s"]:.3g} m/s (μ {forward["mu"]:.3f}), rotor alone, '
+                     'cyclic held at zero as in the MBDyn run')
+    return {'case': o['case'], 'options': o, 'mbdyn': result, 'trim': trim, 'closed_form': {k: values.get(k) for k in info['closed_form']},
+            'comparison': comparison_rows,
             'ground_resonance': gr, 'diverged': diverged, 'program': program, 'working_directory': directory,
             'notes': notes}

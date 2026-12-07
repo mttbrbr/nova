@@ -143,7 +143,7 @@ def build_model(rotor, head, analysis, mass_kg, inertia_kg_m2, drag_area_m2, lay
     base = {'R': R, 'Om': Om, 'OmR': Om * R, 'two': 2 * rho * A, 'qk2': q * k2, 'qtw': q * tw, 'k1p': q * k1 / Om, 'P0': P0,
             'kap': helicopter.KAPPA * interference, 'Kh': float(v['hub_stiffness_nm_per_rad']), 'g': float(v['flapping_per_cyclic']),
             'ce': math.cos(eps), 'se': math.sin(eps), 'tau': tau,
-            'dmu': 2 * (4 / 3 * math.radians(v['collective_hover_deg']) - v['inflow_ratio']) * math.sin(lag)}
+            'dmu': 2 * (4 / 3 * math.radians(v['blade_pitch_hover_deg']) - v['inflow_ratio']) * math.sin(lag)}
     mast = float(v['mast_height_m'])
     if layout == 'single':
         rotors = [{**base, 'x': 0.0, 'y': 0.0, 'z': -mast, 's': 1.0}]
@@ -188,7 +188,7 @@ def build_model(rotor, head, analysis, mass_kg, inertia_kg_m2, drag_area_m2, lay
     return {'layout': layout, 'mass': float(mass_kg), 'J': J, 'drag': 0.5 * rho * float(drag_area_m2 or 0.0), 'rho': rho,
             'rotors': rotors, 'tail': tail, 'flybar': flybar, 'tau_servo': 1 / (2 * math.pi * servo_hz), 'servo_hz': servo_hz,
             'rate': math.radians(rate), 'collective': (math.radians(float(h['collective_min_deg'])), math.radians(float(h['collective_max_deg']))),
-            'cyclic': cyc, 'pedal': (pmin, pmax), 'collective_hover': math.radians(v['collective_hover_deg']),
+            'cyclic': cyc, 'pedal': (pmin, pmax), 'collective_hover': math.radians(v['blade_pitch_hover_deg']),
             'pedal_hover': tail['pitch_hover'] if tail else 0.0}
 
 

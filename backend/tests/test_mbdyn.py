@@ -269,7 +269,8 @@ def test_runner_compares_with_the_closed_form(integration_db):
     with pytest.raises(mbdyn_rotor.MBDynRunError, match='Settings → Integrations'):
         mbdyn_rotor.run(FIXTURE_ROTOR, FIXTURE_HEAD, 5.0, 'single', 1.225, FIXTURE_OPTIONS['cyclic'])
     configure(stand_in(integration_db, FIXTURES / 'cyclic'))
-    out = mbdyn_rotor.run(FIXTURE_ROTOR, FIXTURE_HEAD, 5.0, 'single', 1.225, FIXTURE_OPTIONS['cyclic'])
+    out = mbdyn_rotor.run(FIXTURE_ROTOR, FIXTURE_HEAD, 5.0, 'single', 1.225, {**FIXTURE_OPTIONS['cyclic'], 'trim': False})
+    assert out['trim'] is None and out['notes'][0].startswith('Not trimmed')
     rows = {r['key']: r for r in out['comparison']}
     assert {'thrust_n', 'torque_nm', 'coning_deg', 'flap_frequency_per_rev', 'flapping_per_cyclic', 'flap_phase_lag_deg'} <= set(rows)
     assert abs(rows['thrust_n']['difference_pct']) < 3 and abs(rows['flap_frequency_per_rev']['difference_pct']) < 1
@@ -284,6 +285,41 @@ def test_runner_compares_with_the_closed_form(integration_db):
     assert out['ground_resonance']['stable'] and not out['diverged']
     with pytest.raises(mbdyn_rotor.MBDynRunError):
         mbdyn_rotor.run(FIXTURE_ROTOR, FIXTURE_HEAD, 5.0, 'single', 1.225, {'case': 'cyclic', 'cyclic_deg': [0, 0]})
+
+
+def test_trim_steps():
+    # a rotor whose thrust is linear in the collective: the blade-element slope lands on the target in one step,
+    # a slope off by half needs the secant steps
+    def thrust(theta):
+        return 4e5 * (theta - math.radians(1))
+    target = thrust(math.radians(9))
+    for slope, most in ((4e5, 1), (2e5, 4)):
+        history = [(math.radians(8), thrust(math.radians(8)))]
+        while abs(history[-1][1] - target) > 1e-6 * target:
+            theta = mbdyn_rotor.next_collective(history, target, slope)
+            history.append((theta, thrust(theta)))
+            assert len(history) <= most + 1
+    # steps are limited to 4° and the slope follows the textbook value
+    assert mbdyn_rotor.next_collective([(0.0, 0.0)], 1e9, 1.0) == pytest.approx(math.radians(4))
+    values = helicopter.analyse(reference_rotor(), HEAD, MASS_KG)['values']
+    slope = mbdyn_rotor.thrust_slope(values, HEAD, 1.225, R)
+    sa = values['solidity'] * 5.73
+    expected = sa / 6 / (1 + sa / (16 * values['inflow_ratio'])) * 1.225 * math.pi * R**2 * values['tip_speed_m_s']**2
+    assert slope == pytest.approx(expected) and 2e5 < slope < 2e6
+    with pytest.raises(mbdyn_rotor.MBDynRunError, match='trim_runs'):
+        mbdyn_rotor.options({'trim_runs': 1})
+
+
+def test_runner_trims_the_collective(integration_db):
+    # the stand-in always returns the same run: the trim tries the steps, then says it did not reach the thrust
+    configure(stand_in(integration_db, FIXTURES / 'cyclic'))
+    out = mbdyn_rotor.run(FIXTURE_ROTOR, FIXTURE_HEAD, 5.0, 'single', 1.225, {**FIXTURE_OPTIONS['cyclic'], 'trim_tolerance_pct': 0.1})
+    trim = out['trim']
+    assert len(trim['runs']) >= 2 and trim['runs'][1]['collective_deg'] != trim['runs'][0]['collective_deg']
+    assert trim['target_thrust_n'] == pytest.approx(5.0 * helicopter.G, rel=0.02)
+    assert out['comparison'][0]['key'] == 'collective_deg' and out['notes'][0].startswith('Trimmed in')
+    if not trim['converged']:
+        assert 'NOT within' in out['notes'][0]
 
 
 def test_block_and_drone_action(integration_db):
@@ -320,6 +356,24 @@ def test_real_mbdyn_hover_matches_the_closed_form(tmp_path):
     ideal = closed['main_rotor_torque_nm'] * omega - (helicopter.KAPPA - 1) * induced
     assert out['power_w'] == pytest.approx(ideal, rel=0.05)
     shutil.rmtree(tmp_path / 'runs', ignore_errors=True)
+
+
+@pytest.mark.skipif(not os.environ.get('NOVA_MBDYN'), reason='set NOVA_MBDYN to the mbdyn executable to run MBDyn')
+def test_real_mbdyn_trim_with_pitch_flap_coupling(integration_db):
+    # δ₃ = 30°: the closed-form collective adds tan δ₃ (β₀ − β_p), so the first run is already near the weight (without it
+    # the thrust was ≈ 20 % short); the trim closes the rest and the coning stays the one of the thrust
+    configure(Path(os.environ['NOVA_MBDYN']))
+    head = {**HEAD, 'delta3_deg': 30, 'lag_damper_nms_per_rad': 4e4}
+    closed = helicopter.analyse(reference_rotor(), head, MASS_KG)['values']
+    plain = helicopter.analyse(reference_rotor(), HEAD, MASS_KG)['values']
+    assert closed['collective_hover_deg'] > plain['collective_hover_deg'] + 1 and closed['coning_deg'] == pytest.approx(plain['coning_deg'])
+    out = mbdyn_rotor.run(reference_rotor(), head, MASS_KG, 'single', 1.225, {'case': 'hover', 'revolutions': 6})
+    trim = out['trim']
+    assert trim['converged'] and abs(trim['thrust_error_pct']) <= 1.0 and len(trim['runs']) <= 4
+    assert abs(trim['runs'][0]['thrust_n'] / trim['target_thrust_n'] - 1) < 0.05
+    rows = {r['key']: r for r in out['comparison']}
+    assert abs(rows['collective_deg']['difference_pct']) < 5 and abs(rows['coning_deg']['difference_pct']) < 8
+    assert abs(rows['flap_frequency_per_rev']['difference_pct']) < 1
 
 
 @pytest.mark.skipif(not os.environ.get('NOVA_MBDYN'), reason='set NOVA_MBDYN to the mbdyn executable to run MBDyn')

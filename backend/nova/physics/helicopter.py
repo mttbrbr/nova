@@ -206,13 +206,16 @@ def analyse(rotor, head, mass_kg, layout='single', inertia_kg_m2=None, density_k
     nu2_eff = nu2 + g_t * math.tan(delta3)
     nu = math.sqrt(nu2)
 
-    # coning: aerodynamic flap moment of the trimmed blade, centrifugal stiffness, spring towards the precone
+    # coning: aerodynamic flap moment of the blade at the pitch the thrust needs, centrifugal stiffness, spring towards
+    # the precone. θ₇₅ is the pitch the blade sees; with pitch–flap coupling the control collective is θ₇₅ + tan δ₃ (β₀ − β_p)
+    # (the coupling takes tan δ₃ of the flap angle off the pitch): at the same thrust the coning does not change
     precone = math.radians(_num(h, 'precone_deg', -5.0, 15.0, 'Precone'))
     moment = 0.5 * rho * a * omega**2 * (float(np.trapezoid(c * (theta75 + twist) * r**2 * (r - x0), r)) - lam * R * k['flap_lambda'])
     if teeter:
         coning = precone
     else:
-        coning = (moment + k_beta * precone) / (I_flap * omega**2 * nu2_eff)
+        coning = (moment + k_beta * precone) / (I_flap * omega**2 * nu2)
+    collective = theta75 + math.tan(delta3) * (coning - precone)
 
     # cyclic: 1/rev flapping per radian of cyclic pitch
     m11 = nu2_eff - 1
@@ -343,7 +346,7 @@ def analyse(rotor, head, mass_kg, layout='single', inertia_kg_m2=None, density_k
     values = {
         'layout': layout, 'hub_type': h['hub_type'], 'rotor_rpm': omega * 30 / math.pi, 'tip_speed_m_s': omega * R,
         'thrust_per_rotor_n': thrust, 'thrust_coefficient': hover['thrust_coefficient'], 'solidity': sigma, 'blade_loading': hover['thrust_coefficient'] / sigma,
-        'collective_hover_deg': math.degrees(theta75), 'inflow_ratio': lam, 'hover_power_w': power, 'main_rotor_torque_nm': torque,
+        'collective_hover_deg': math.degrees(collective), 'blade_pitch_hover_deg': math.degrees(theta75), 'inflow_ratio': lam, 'hover_power_w': power, 'main_rotor_torque_nm': torque,
         'figure_of_merit': thrust * hover['induced_velocity_m_s'] / hover['power_w'],
         'blade_mass_kg': mb, 'flap_inertia_kg_m2': I_flap, 'lock_number': gamma, 'flap_frequency_per_rev': math.sqrt(max(nu2_eff, 0.0)),
         'flap_frequency_no_coupling_per_rev': nu, 'coning_deg': math.degrees(coning), 'flap_phase_lag_deg': lag, 'control_phase_deg': phase,
@@ -461,13 +464,15 @@ def trim_forward(rotor, head, mass_kg, layout='single', drag_area_m2=0.0, densit
     ttw = float(np.polyfit(x, twist, 1, w=x)[0])                 # linear twist per unit radius, weighted to the tip
     profile0 = 0.5 * rho * N * omega**3 * cd0 * float(np.trapezoid(c * r**3, r))
     teeter = h['hub_type'] == 'teetering'
-    gamma_nu2 = v['lock_number'] / max(v['flap_frequency_per_rev'], 1e-3) ** 2
+    gamma_nu2 = v['lock_number'] / max(v['flap_frequency_no_coupling_per_rev'], 1e-3) ** 2
+    tan_d3 = math.tan(math.radians(float(h.get('delta3_deg') or 0.0)))
+    precone = math.radians(float(base['geometry']['precone_deg']))
     lag = math.radians(v['flap_phase_lag_deg'])
     correction = math.sin(lag) * complex(math.cos(lag - math.pi / 2), math.sin(lag - math.pi / 2))
     weight = mass_kg * G
     hover_ct = weight / rotors / (rho * A * tip**2)
     t0_h, _, m0_h = _closed_form(hover_ct, sigma, a, 0.0, math.sqrt(hover_ct / 2), ttw)
-    theta75_h = math.radians(v['collective_hover_deg'])
+    theta75_h = math.radians(v['blade_pitch_hover_deg'])
     tail = base.get('tail')
     if tail:
         Rt, arm = tail['radius_m'], tail['arm_m']
@@ -504,7 +509,7 @@ def trim_forward(rotor, head, mass_kg, layout='single', drag_area_m2=0.0, densit
         main = induced + profile + parasite
         row = {'speed_m_s': V, 'mu': mu, 'tilt_deg': math.degrees(tilt), 'thrust_per_rotor_n': thrust, 'thrust_coefficient': ct,
                'inflow_ratio': lam, 'induced_velocity_m_s': lam_i * tip,
-               'collective_deg': math.degrees(theta75), 'cyclic_long_deg': -math.degrees(t1s), 'cyclic_lat_deg': math.degrees(t1c),
+               'collective_deg': math.degrees(theta75 + tan_d3 * (coning - precone)), 'cyclic_long_deg': -math.degrees(t1s), 'cyclic_lat_deg': math.degrees(t1c),
                'coning_deg': math.degrees(coning), 'a1_deg': -math.degrees(free.real), 'b1_deg': -math.degrees(free.imag),
                'induced_power_w': induced * rotors, 'profile_power_w': profile * rotors, 'parasite_power_w': parasite * rotors,
                'main_rotor_torque_nm': main / omega, 'tail_power_w': 0.0, 'tail_thrust_n': 0.0}

@@ -291,9 +291,19 @@ at the bearing with δ₃ coupling, strip-theory blade aerodynamics with a C81
 table written from the closed form's linear polar, uniform, Glauert or dynamic
 inflow.
 
-Not modelled: elastic blades, a trim loop (MBDyn flies the closed-form
-collective, so with δ₃ ≠ 0 its thrust is lower), tail rotor and flap stops,
-interaction between the rotors of a coaxial or tandem pair.
+Trim: in hover, cyclic and forward flight Nova adjusts the collective over
+successive MBDyn runs until the rotors carry the closed-form thrust (the weight
+share) within 1 % (`trim_tolerance_pct`, at most `trim_runs` = 5 runs). The
+first step uses the hover blade-element–momentum slope
+dC_T/dθ₇₅ = (σa/6)/(1 + σa/(16λ)), the next ones a secant; the cyclic stays as
+given, since the flapping is what is compared. Ground resonance is not trimmed.
+In forward flight the closed-form reference is its own trim at the same speed
+(rotor alone, cyclic held at zero), not the hover values. Natural frequencies are
+compared with the closed form without aerodynamic stiffening, because the run
+that measures them has no aerodynamics.
+
+Not modelled: elastic blades, tail rotor and flap stops, interaction between the
+rotors of a coaxial or tandem pair.
 
 ### Local installation used for qualification
 
@@ -322,7 +332,21 @@ NASA TM-4446 and TM-4239, see `THIRD_PARTY_DATA.md`):
 
 These figures were taken before the reference rotor was moved to the cited NASA
 values (blade weight 96 kg instead of 116 kg); the tests check the same
-quantities within their tolerances on the current rotor. Coaxial and tandem
+quantities within their tolerances on the current rotor.
+
+With the trim, on the current reference rotor:
+
+| Case | MBDyn runs | Collective, MBDyn / closed form | Other |
+|---|---|---|---|
+| Hover | 2 | 8.80° / 8.88° | thrust −0.1 %, coning +2.9 %, flap frequency −0.1 % |
+| Hover, δ₃ = 30° | 2 | 10.72° / 10.93° | thrust +0.4 %, coning +1.0 % |
+| Forward flight, 20 m/s | 2 | 6.73° / 6.92° | thrust −0.3 %, a₁ 1.42° / 1.54° |
+
+Torque and power stay 10–14 % below the closed form, which carries the
+induced-power factor κ = 1.15 and, in forward flight, the profile-power factor
+1 + 4.65 μ². With δ₃ = 30° the closed form used to keep the collective of the
+uncoupled rotor and reduce the coning; it now adds tan δ₃ (β₀ − β_p) to the
+collective and keeps the coning of the thrust, as MBDyn shows. Coaxial and tandem
 pairs carry the weight within 0.2 %. Ground resonance: a 2 Hz, 5 % damped gear
 decays, a 3 Hz undamped gear on the regressing-lag crossing grows and is
 reported unstable. On the default 254 mm drone rotor (about 18 000 rpm) thrust

@@ -325,7 +325,7 @@ def _deck(m, *, case, aero, revolutions, steps, cyclic, inflow, gauss, labels, f
                 # frame), an impulse giving ≈ 1° of response at the closed-form frequency
                 which = 'flap' if i == 0 else 'lag'
                 local = np.array([0.0, -sign, 0.0]) if which == 'flap' else np.array([0.0, 0.0, -sign])
-                nu = m['values']['flap_frequency_per_rev' if which == 'flap' else 'lag_frequency_per_rev'] or 1.0
+                nu = m['values']['flap_frequency_no_coupling_per_rev' if which == 'flap' else 'lag_frequency_per_rev'] or 1.0
                 inertia = mb * (R - m['inner'])**2 / 3
                 rate = math.radians(1.0) * nu * omega
                 duration = period / 20
@@ -378,9 +378,11 @@ def _deck(m, *, case, aero, revolutions, steps, cyclic, inflow, gauss, labels, f
 
 
 def write(directory, rotor, head, mass_kg, layout='single', *, density=1.225, case='hover', revolutions=None,
-          steps_per_revolution=72, cyclic_deg=(0.0, 0.0), inflow='uniform', segments=4, gauss_points=5, closed=None):
+          steps_per_revolution=72, cyclic_deg=(0.0, 0.0), inflow='uniform', segments=4, gauss_points=5, closed=None,
+          collective_deg=None):
     """Write rotor.mbd (the case), rotor_vacuum.mbd (natural frequencies), the airfoil table and nova_case.json into
-    `directory`; returns the case information (labels, timing and the closed-form reference values)."""
+    `directory`; returns the case information (labels, timing and the closed-form reference values). The collective θ₇₅
+    is the closed form's hover value unless `collective_deg` gives it (the trim of ``nova.application.mbdyn_rotor``)."""
     if case not in CASES:
         raise MBDynCaseError(f'case must be one of {", ".join(CASES)}')
     if inflow not in INFLOWS:
@@ -403,6 +405,10 @@ def write(directory, rotor, head, mass_kg, layout='single', *, density=1.225, ca
     except helicopter.HelicopterError as exc:
         raise MBDynCaseError(str(exc)) from exc
     m = _model(rotor, head, mass_kg, layout, density, closed)
+    if collective_deg is not None:
+        if isinstance(collective_deg, bool) or not isinstance(collective_deg, (int, float)) or not -10 <= collective_deg <= 30:
+            raise MBDynCaseError('Collective pitch must be within −10° and 30°')
+        m['collective'] = math.radians(float(collective_deg))
     if case == 'ground_resonance' and not m['lag']:
         raise MBDynCaseError('Ground resonance needs a lag hinge (or an equivalent lag spring): this rotor is stiff in-plane')
     h = m['h']
@@ -427,7 +433,8 @@ def write(directory, rotor, head, mass_kg, layout='single', *, density=1.225, ca
             'main': decks[MAIN], 'vacuum': decks[VACUUM],
             'files': [f'{MAIN}.mbd', f'{VACUUM}.mbd', 'nova_polar.c81', INFO],
             'closed_form': {k: v.get(k) for k in ('rotor_rpm', 'thrust_per_rotor_n', 'main_rotor_torque_nm', 'coning_deg',
-                                                  'flap_frequency_per_rev', 'lag_frequency_per_rev', 'flapping_per_cyclic',
+                                                  'flap_frequency_per_rev', 'flap_frequency_no_coupling_per_rev',
+                                                  'lag_frequency_per_rev', 'flapping_per_cyclic', 'blade_pitch_hover_deg',
                                                   'flap_phase_lag_deg', 'longitudinal_flapping_deg', 'lateral_flapping_deg',
                                                   'collective_hover_deg', 'lock_number', 'lag_damping_ratio', 'hover_power_w')}}
     info['outputs'] = output_files(case)
