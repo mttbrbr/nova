@@ -155,3 +155,20 @@ class DroneApi(unittest.TestCase):
         config['battery_study'].update(cells_min=5, cells_max=4)
         bad = self.client.post(f'{self.base}/battery_study', json={'config': config})
         self.assertEqual(bad.status_code, 422)
+
+    def test_operating_environment_in_the_performance(self):
+        """Altitude and temperature set the air of every run; the performance holds the wind and the hover against altitude."""
+        config = self.call('get', self.base)['config']
+        self.assertEqual(config['environment'], {'altitude_m': 0.0, 'temperature_offset_c': 0.0, 'wind_m_s': 5.0})
+        config['propeller']['source'] = 'parametric'
+        config['environment'].update(altitude_m=2000.0, temperature_offset_c=15.0, wind_m_s=8.0)
+        out = self.call('post', f'{self.base}/performance', {'config': config})
+        env = out['environment']
+        self.assertAlmostEqual(env['air']['density_kg_m3'], 0.95446, places=4)
+        self.assertIn(2000.0, [r['altitude_m'] for r in env['altitude']])
+        self.assertTrue(env['wind']['holds'])
+        self.assertGreater(env['wind']['max_wind_m_s'], 8.0)
+        self.assertTrue(any(n.startswith('Air at 2000 m, ISA+15 °C') for n in out['notes']))
+        config['environment']['altitude_m'] = 20000.0
+        bad = self.client.post(f'{self.base}/battery_study', json={'config': config})
+        self.assertEqual(bad.status_code, 422)

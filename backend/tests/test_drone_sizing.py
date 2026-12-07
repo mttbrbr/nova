@@ -92,3 +92,63 @@ def test_relaxed_limits_and_thrust_to_weight_minimum():
     assert by[10000.0]['endurance_min'] > by[2500.0]['endurance_min']  # the longest hover is too heavy to manoeuvre
     with pytest.raises(drone.DroneError, match='Cells'):
         drone_sizing.battery_trade(FRAME, MOTOR, PACK, SPEC, cells=[0, 4])
+
+
+# ------------------------------------------------------------------ operating environment
+
+def test_standard_atmosphere_against_the_icao_table():
+    sea = drone_sizing.standard_atmosphere(0.0)
+    assert sea['density_kg_m3'] == pytest.approx(1.2250, abs=1e-4) and sea['temperature_k'] == 288.15
+    two = drone_sizing.standard_atmosphere(2000.0)  # ICAO table: 275.15 K, 79 495 Pa, 1.0066 kg/m³
+    assert two['temperature_k'] == pytest.approx(275.15)
+    assert two['pressure_pa'] == pytest.approx(79495.2, rel=1e-5)
+    assert two['density_kg_m3'] == pytest.approx(1.00649, rel=1e-4)
+    top = drone_sizing.standard_atmosphere(11000.0)  # tropopause: 216.65 K, 22 632 Pa, 0.36392 kg/m³
+    assert top['pressure_pa'] == pytest.approx(22632.0, rel=1e-4) and top['density_kg_m3'] == pytest.approx(0.36392, rel=1e-4)
+    hot = drone_sizing.standard_atmosphere(2000.0, 15.0)  # ISA+15: same pressure, ρ = p / (R T)
+    assert hot['pressure_pa'] == two['pressure_pa']
+    assert hot['density_kg_m3'] == pytest.approx(79495.2 / (287.05287 * 290.15), rel=1e-5)
+    with pytest.raises(drone.DroneError, match='Altitude'):
+        drone_sizing.standard_atmosphere(12000.0)
+
+
+def test_air_overrides_keep_the_preset_at_sea_level():
+    from nova.physics.fluids import PRESETS, fluid_from
+    assert fluid_from({'preset': 'air', **drone_sizing.air_overrides(0.0, 0.0)}) == PRESETS['air']
+    high = drone_sizing.air_overrides(3000.0, 0.0)
+    assert high['density_kg_m3'] == pytest.approx(0.90912, rel=1e-4)  # ICAO table at 3000 m (geopotential)
+    assert high['speed_of_sound_m_s'] == pytest.approx(340.3 * (268.65 / 288.15) ** 0.5)
+
+
+def test_hover_against_altitude(reference):
+    vehicle, out = reference
+    rows = drone_sizing.hover_against_altitude(vehicle, SPEC, [0.0, 2000.0, 4000.0])
+    assert rows[0]['endurance_min'] == pytest.approx(out['summary']['hover_endurance_min'], rel=1e-9)
+    assert [r['density_kg_m3'] for r in rows] == pytest.approx([1.225, 1.225 * 1.00649 / 1.2250, 1.225 * 0.81913 / 1.2250], rel=1e-4)
+    # thinner air: more power and less time; ideal induced power grows as 1/√ρ, the profile power falls with ρ
+    powers = [r['electrical_power_w'] for r in rows]
+    assert powers[0] < powers[1] < powers[2] < powers[0] * (1.225 / 0.81913) ** 0.5
+    assert rows[2]['endurance_min'] < rows[0]['endurance_min']
+
+
+def test_wind_holding_is_limited_by_the_tilt(reference, rotor):
+    vehicle, out = reference
+    wind = drone_sizing.wind_holding(vehicle, rotor, 30.0, 8.0, out['flight'])
+    assert wind['limited_by'] == 'tilt' and wind['holds']
+    # body drag alone would allow √(2 W tan 30° / (ρ C_D A)); the rotors' H-forces lower it
+    body_only = (2 * vehicle['mass_kg'] * drone.G * math_tan30() / (1.225 * 0.02)) ** 0.5
+    assert 0.6 * body_only < wind['max_wind_m_s'] < body_only
+    at = drone._flight_point(vehicle, rotor, wind['max_wind_m_s'])
+    assert 28.0 < at['tilt_deg'] <= 30.0
+    holding = drone._flight_point(vehicle, rotor, 8.0)
+    assert wind['holding_endurance_min'] == pytest.approx(holding['endurance_min'])
+    assert wind['holding_tilt_deg'] == pytest.approx(holding['tilt_deg'])
+    beyond = drone_sizing.wind_holding(vehicle, rotor, 30.0, wind['max_wind_m_s'] + 2.0, out['flight'])
+    assert not beyond['holds'] and beyond['holding_endurance_min'] is None
+    gentle = drone_sizing.wind_holding(vehicle, rotor, 10.0, 0.0, out['flight'])
+    assert gentle['max_wind_m_s'] < wind['max_wind_m_s']
+
+
+def math_tan30():
+    return 3 ** -0.5
+

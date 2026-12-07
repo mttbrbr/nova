@@ -11,7 +11,7 @@ import { NoiseCharts, SourceTable } from './acousticsKit.jsx';
 import { announceSectionRun } from '../shell/useSectionStatus.js';
 import { ForwardCard, HELICOPTER_LAYOUTS, RotorHeadCentre, RotorHeadSide, rotorHeadSections } from './RotorHead.jsx';
 import { HelicopterCentre, HelicopterLoopPanel, helicopterSections, useHelicopterTuning } from './HelicopterControl.jsx';
-import { BatteryStudyCentre, BatteryStudySide, batteryStudySection } from './DroneSizing.jsx';
+import { AltitudeChart, BatteryStudyCentre, BatteryStudySide, EnvironmentCard, batteryStudySection, environmentSection } from './DroneSizing.jsx';
 
 // Drone project sections (Vehicle, Propulsion, Control): the drone record of the open version, its performance
 // and its closed-loop flight. The propeller is the one of the Propeller (Design) section, or a parametric one.
@@ -60,6 +60,7 @@ function performanceCharts(result, compare) {
       xDomain={[0, result.battery_curve[result.battery_curve.length - 1].charge_used_pct]} xTicks={[0, 50, 100].filter((x) => x <= result.battery_curve[result.battery_curve.length - 1].charge_used_pct)} legend
       series={[{ id: 'vt', label: 'terminal', color: ORANGE, points: result.battery_curve.map((r) => ({ x: r.charge_used_pct, y: r.terminal_voltage_v })) },
         { id: 'v0', label: 'no load', color: CYAN, dashed: true, points: result.battery_curve.map((r) => ({ x: r.charge_used_pct, y: r.no_load_voltage_v })) }]} />}
+    <AltitudeChart result={result} color={VIOLET} />
   </div>;
 }
 
@@ -340,6 +341,7 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
       <NumberInput label="Avionics power" unit="W" value={v.avionics_power_w} onChange={(x) => set('vehicle', 'avionics_power_w', x)} />
       <NumberInput label="ESC efficiency" unit="%" scale={0.01} value={v.esc_efficiency} onChange={(x) => set('vehicle', 'esc_efficiency', x)} />
       </> },
+    environmentSection({ environment: config.environment, result: performance, setEnvironment: (next) => setConfig((cfg) => ({ ...cfg, environment: next })) }),
     { id: 'wing', label: 'Wing (VTOL)', tone: w.enabled ? 'ok' : 'muted',
       summary: w.enabled ? `quadplane · span ${formatValue(w.span_m, 3)} m · ${formatValue(w.area_m2, 3)} m²` : 'off · lift + cruise quadplane',
       content: <>
@@ -612,6 +614,7 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
     : lensView === 'cruise' && vtolOut ? card('Quadplane', [['all-up mass', `${formatValue(vtolOut.summary.mass_kg, 3)} kg`], ['hover throttle', `${formatValue(vtolOut.summary.hover_throttle * 100, 3)} %`],
       ['cruise power', `${formatValue(vtolOut.summary.cruise_power_w, 3)} W`], ['best range speed', `${formatValue(vtolOut.summary.best_range_speed_m_s, 3)} m/s`]])
     : <>
+      <EnvironmentCard result={performance} card={card} />
       {masses && card('Mass breakdown', Object.entries(masses).map(([k, x]) => [k, `${formatValue(x * 1000, 4)} g`]))}
       {summary?.rotor_failures_controllable != null && card('Rotor failure tolerance', [['single failures still controllable', `${summary.rotor_failures_controllable} of ${summary.rotors}`]],
         `Available control authority index (Du et al. 2015), intact ${formatValue(summary.control_authority_index, 3)}.`)}

@@ -63,7 +63,7 @@ def default():
             'vehicle': copy.deepcopy(BLOCKS['multirotor']['defaults']), 'control': copy.deepcopy(BLOCKS['flight_controller']['defaults']),
             'scenario': dict(SCENARIO), 'acoustics': dict(ACOUSTICS), 'wing': WING_DEFAULTS(), 'rotor_head': copy.deepcopy(helicopter.HEAD),
             'helicopter_control': copy.deepcopy(HELICOPTER_CONTROL), 'speeds_m_s': copy.deepcopy(BLOCKS['drone_performance']['defaults']['speeds_m_s']),
-            'battery_study': dict(BATTERY_STUDY)}
+            'battery_study': dict(BATTERY_STUDY), 'environment': dict(ENVIRONMENT)}
 
 
 def _section(airfoil):
@@ -78,8 +78,33 @@ def _section(airfoil):
     return copy.deepcopy(fallback), (f'Airfoil {airfoil!r} has no polar in the rotor engine: {fallback["name"]} used' if airfoil else None)
 
 
+ENVIRONMENT = {'altitude_m': 0.0, 'temperature_offset_c': 0.0, 'wind_m_s': 5.0}
+
+
+def environment(config):
+    """The operating environment of the record (altitude, ISA temperature offset, wind to hold position in)."""
+    env = {**ENVIRONMENT, **(config.get('environment') or {})}
+    return {k: float(env[k] or 0.0) for k in ENVIRONMENT}
+
+
 def propeller_spec(config, canonical=None, airfoil=None):
-    """Rotor specification of the drone's propeller and a note on where it comes from."""
+    """Rotor specification of the drone's propeller in the air of its operating environment (standard atmosphere at the
+    altitude, ISA + ΔT), and a note on where it comes from."""
+    spec, notes = _propeller_spec(config, canonical, airfoil)
+    env = environment(config)
+    if env['altitude_m'] or env['temperature_offset_c']:
+        try:
+            air = drone_sizing.standard_atmosphere(env['altitude_m'], env['temperature_offset_c'])
+            spec = {**spec, 'fluid': {**(spec.get('fluid') or {'preset': 'air'}),
+                                      **drone_sizing.air_overrides(env['altitude_m'], env['temperature_offset_c'])}}
+        except drone.DroneError as exc:
+            raise DroneServiceError(str(exc)) from exc
+        notes.append(f'Air at {env["altitude_m"]:g} m, ISA{env["temperature_offset_c"]:+g} °C ({air["temperature_c"]:.1f} °C): '
+                     f'ρ = {spec["fluid"]["density_kg_m3"]:.4g} kg/m³, {air["density_ratio"]:.0%} of sea level (ICAO standard atmosphere)')
+    return spec, notes
+
+
+def _propeller_spec(config, canonical=None, airfoil=None):
     propeller = config.get('propeller') or {}
     notes = []
     if propeller.get('source', 'design') == 'design':
@@ -115,6 +140,7 @@ def performance(config, canonical=None, airfoil=None):
         spec, notes = propeller_spec(config, canonical, airfoil)
         vehicle = _vehicle(config)
         out = drone.performance(vehicle, spec, config.get('speeds_m_s'))
+        conditions = _operating_environment(config, vehicle, spec, out)
         wing = {**WING_DEFAULTS(), **(config.get('wing') or {})}
         cruise = None
         if wing.get('enabled'):
@@ -123,8 +149,8 @@ def performance(config, canonical=None, airfoil=None):
     except (drone.DroneError, vtol.VTOLError, ValueError, KeyError) as exc:
         raise DroneServiceError(str(exc)) from exc
     return {'summary': out['summary'], 'flight': out['flight'], 'allocation': out['allocation'], 'failures': out['failures'],
-            'battery_curve': out['battery_curve'], 'vtol': cruise,
-            'notes': notes + out['notes'] + (cruise['notes'] if cruise else []),
+            'battery_curve': out['battery_curve'], 'vtol': cruise, 'environment': conditions,
+            'notes': notes + out['notes'] + conditions['notes'] + (cruise['notes'] if cruise else []),
             'vehicle': {k: vehicle[k] for k in ('configuration', 'label', 'rotors', 'arm_length_m', 'mass_kg', 'mass_breakdown_kg',
                                                  'inertia_kg_m2', 'inertia_estimated')}}
 
@@ -152,6 +178,25 @@ def battery_study(config, canonical=None, airfoil=None):
         raise DroneServiceError(str(exc)) from exc
     out['notes'] = notes + out['notes']
     return out
+
+
+def _operating_environment(config, vehicle, spec, out):
+    """The air of the environment, hover against altitude (same ΔT) and the wind the vehicle holds position in."""
+    env = environment(config)
+    air = drone_sizing.standard_atmosphere(env['altitude_m'], env['temperature_offset_c'])
+    altitudes = sorted({0.0, 1000.0, 2000.0, 3000.0, 4000.0, env['altitude_m']})
+    max_tilt = float((config.get('control') or {}).get('max_tilt_deg') or 30.0)
+    wind = drone_sizing.wind_holding(vehicle, drone.Rotor(spec), max_tilt, env['wind_m_s'], out['flight'], bisections=5)
+    notes = [f'Wind holding: a steady, uniform wind is trimmed forward flight at that airspeed, up to the flight controller\'s '
+             f'{max_tilt:g}° tilt, full throttle and the motor current; gusts, turbulence and a reserve for control are not modelled.']
+    if wind['limited_by'] is None:
+        notes.append(f'The vehicle holds position in every wind up to {wind["max_wind_m_s"]:g} m/s checked')
+    elif wind['limited_by'] == 'model limit':
+        notes.append(f'Above {wind["max_wind_m_s"]:.1f} m/s the blade-element model reaches its limit (advance ratio 0.6)')
+    if not wind['holds']:
+        notes.append(f'The vehicle cannot hold position in a {env["wind_m_s"]:g} m/s wind')
+    return {**env, 'air': air, 'altitude': drone_sizing.hover_against_altitude(vehicle, spec, altitudes, env['temperature_offset_c']),
+            'wind': wind, 'notes': notes}
 
 
 HELICOPTER_LAYOUTS = {'single': 'single', 'coaxial': 'coaxial', 'tandem': 'tandem'}

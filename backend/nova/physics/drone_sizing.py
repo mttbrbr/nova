@@ -30,6 +30,130 @@ import numpy as np
 
 from . import drone
 
+# ------------------------------------------------------------------ standard atmosphere
+
+T0, P0, LAPSE, R_AIR, GAMMA = 288.15, 101325.0, -0.0065, 287.05287, 1.4
+SUTHERLAND_S = 110.4  # K, Sutherland's constant of air (ICAO Doc 7488/3)
+TROPOPAUSE_M = 11000.0
+
+
+def standard_atmosphere(altitude_m=0.0, delta_t_k=0.0):
+    """Air at a (geopotential) pressure altitude in the ICAO Standard Atmosphere troposphere (ICAO Doc 7488/3, 1993), on an
+    ISA + ΔT day (below 4 km the geometric altitude differs by less than 0.07 %):
+
+        T = T0 + L h + ΔT,   p = p0 (1 + L h / T0)^(−g0 / (L R)),   ρ = p / (R T),   a = √(γ R T),
+        μ ∝ T^1.5 / (T + S)  (Sutherland, S = 110.4 K),
+
+    with T0 = 288.15 K, p0 = 101 325 Pa, L = −6.5 K/km, R = 287.05287 J/(kg K), g0 = 9.80665 m/s², γ = 1.4. The
+    temperature offset leaves the pressure at its standard value for the altitude (the usual ISA + ΔT convention)."""
+    h, dt = float(altitude_m), float(delta_t_k)
+    if not -500.0 <= h <= TROPOPAUSE_M:
+        raise drone.DroneError('Altitude must be in −500 to 11 000 m (the troposphere of the standard atmosphere)')
+    if not -60.0 <= dt <= 60.0:
+        raise drone.DroneError('The temperature offset from ISA must be in −60 to +60 °C')
+    t_std = T0 + LAPSE * h
+    pressure = P0 * (t_std / T0) ** (-drone.G / (LAPSE * R_AIR))
+    temperature = t_std + dt
+    if temperature <= 150.0:
+        raise drone.DroneError('Air temperature below 150 K')
+    density = pressure / (R_AIR * temperature)
+    sutherland = lambda t: t**1.5 / (t + SUTHERLAND_S)  # noqa: E731
+    return {'altitude_m': h, 'delta_t_k': dt, 'temperature_k': temperature, 'temperature_c': temperature - 273.15,
+            'pressure_pa': pressure, 'density_kg_m3': density, 'density_ratio': density / (P0 / (R_AIR * T0)),
+            'speed_of_sound_ratio': math.sqrt(temperature / T0), 'viscosity_ratio': sutherland(temperature) / sutherland(T0)}
+
+
+def air_overrides(altitude_m=0.0, delta_t_k=0.0, base=None):
+    """Fluid overrides of a rotor specification for the air at this altitude and temperature: the sea-level standard
+    values of `base` (the air preset) scaled by the standard-atmosphere ratios, so the standard day at sea level gives
+    the preset unchanged."""
+    from .fluids import PRESETS
+    base = base or PRESETS['air']
+    air = standard_atmosphere(altitude_m, delta_t_k)
+    return {'density_kg_m3': base.density_kg_m3 * air['density_ratio'],
+            'speed_of_sound_m_s': base.speed_of_sound_m_s * air['speed_of_sound_ratio'],
+            'viscosity_pa_s': base.viscosity_pa_s * air['viscosity_ratio'], 'ambient_pressure_pa': air['pressure_pa']}
+
+
+def hover_against_altitude(vehicle, spec, altitudes_m, delta_t_k=0.0):
+    """Hover endurance, power and throttle at each altitude (same ΔT), the air from the standard atmosphere."""
+    rows = []
+    for h in altitudes_m:
+        fluid = {**(spec.get('fluid') or {'preset': 'air'}), **air_overrides(h, delta_t_k)}
+        rotor = drone.Rotor({**spec, 'fluid': fluid})
+        try:
+            point = drone._flight_point(vehicle, rotor, 0.0)
+        except drone.DroneError:
+            break
+        rows.append({'altitude_m': float(h), 'density_kg_m3': rotor.rho, 'endurance_min': point['endurance_min'],
+                     'electrical_power_w': point['electrical_power_w'], 'throttle': point['throttle'], 'rpm': point['rpm'],
+                     'feasible': point['feasible']})
+    return rows
+
+
+def wind_holding(vehicle, rotor, max_tilt_deg, wind_m_s=0.0, sweep=None, bisections=6, ceiling_m_s=60.0):
+    """The largest steady wind the vehicle can hold position in, and the flight while holding in `wind_m_s`.
+
+    Holding position in a steady wind is trimmed flight at that airspeed. The limits: the tilt the flight controller
+    allows (`max_tilt_deg`), full throttle and the motor current (``drone._flight_point`` feasibility), and the
+    blade-element model's advance ratio of 0.6. `sweep`: rows already flown (``drone.performance``) to bracket the limit;
+    the bracket is then halved `bisections` times."""
+    if not 0 < max_tilt_deg < 90:
+        raise drone.DroneError('The maximum tilt must be in 0–90°')
+    if not 0 <= wind_m_s <= ceiling_m_s:
+        raise drone.DroneError(f'The wind must be in 0–{ceiling_m_s:g} m/s')
+
+    def check(V):
+        try:
+            p = drone._flight_point(vehicle, rotor, V)
+        except drone.DroneError:
+            return None, 'model limit'
+        if p['tilt_deg'] > max_tilt_deg:
+            return p, 'tilt'
+        if p['throttle'] > 1.0:
+            return p, 'throttle'
+        if p['motor_current_a'] > vehicle['motor']['max_current_a']:
+            return p, 'motor current'
+        return p, None
+    rows = sorted(sweep or [], key=lambda r: r['speed_m_s'])
+    low, high, reason = 0.0, None, None
+    for r in rows:
+        limit = 'tilt' if r['tilt_deg'] > max_tilt_deg else 'throttle' if r['throttle'] > 1.0 else \
+            'motor current' if r['motor_current_a'] > vehicle['motor']['max_current_a'] else None
+        if limit:
+            high, reason = r['speed_m_s'], limit
+            break
+        low = r['speed_m_s']
+    step = max(2.0, low / 4)
+    while high is None:  # beyond the sweep: step up until a limit
+        V = low + step
+        if V > ceiling_m_s:
+            high, reason = None, None
+            break
+        _, limit = check(V)
+        if limit:
+            high, reason = V, limit
+        else:
+            low = V
+    if high is not None and high > 0:  # (a limit already in hover leaves no wind to hold)
+        for _ in range(bisections):
+            mid = 0.5 * (low + high)
+            _, limit = check(mid)
+            if limit:
+                high, reason = mid, limit
+            else:
+                low = mid
+    holding, limit = check(wind_m_s)
+    out = {'max_wind_m_s': low, 'limited_by': reason, 'max_tilt_deg': float(max_tilt_deg), 'wind_m_s': float(wind_m_s),
+           'holds': limit is None}
+    if holding is not None and limit is None:
+        out.update({'holding_endurance_min': holding['endurance_min'], 'holding_tilt_deg': holding['tilt_deg'],
+                    'holding_throttle': holding['throttle'], 'holding_power_w': holding['electrical_power_w']})
+    else:
+        out.update({'holding_endurance_min': None, 'holding_tilt_deg': None, 'holding_throttle': None, 'holding_power_w': None})
+    return out
+
+
 # ------------------------------------------------------------------ battery trade study
 
 class HoverTable:
@@ -177,3 +301,4 @@ def battery_trade(vehicle_config, motor, battery_config, spec, cells=None, capac
     return {'rows': rows, 'best': best, 'design': design, 'specific_energy_wh_kg': specific, 'cells': cells, 'capacities_mah': capacities,
             'limits': {'motor_current_a': current_limit, 'max_discharge_c': max_discharge_c, 'min_thrust_to_weight': min_thrust_to_weight},
             'notes': notes}
+
