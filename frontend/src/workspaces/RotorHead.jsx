@@ -1,6 +1,6 @@
 import { formatValue } from '../lib/blade.js';
 import LineChart from '../ui/LineChart.jsx';
-import { Metric, Segmented } from '../ui/controls.jsx';
+import { Metric, Notice, Segmented } from '../ui/controls.jsx';
 import { NumberInput, ReadyCard } from './sectionKit.jsx';
 
 // The rotor head of a helicopter-type drone (single rotor with a tail rotor, coaxial pair, tandem): hub type and
@@ -177,13 +177,17 @@ function ForwardFlight({ result }) {
   const s = result.forward_summary;
   const all = result.forward_curve || [];
   if (!s || all.length < 2) return null;
+  const limit = (s.max_speed_limit || []).map((k) => LIMITS[k] || k).join(' and ');
+  // hover itself beyond a limit: no level flight to show
+  if (s.max_speed_m_s == null && limit) return <Notice tone="warn">No trimmed level flight: already in hover the {limit} limit is reached
+    {s.hover_throttle > 1 ? ` (throttle ${formatValue(s.hover_throttle * 100, 3)} %)` : ''}. Lighten the vehicle, or change the motor, the gear ratio or the rotor speed.</Notice>;
   const rows = s.max_speed_m_s == null ? all : all.filter((r) => r.speed_m_s <= s.max_speed_m_s + 1e-9);
   if (rows.length < 2) return null;
   const top = rows[rows.length - 1].speed_m_s;
-  const axis = { xLabel: 'speed m/s', xDomain: [0, top], xTicks: [0, top / 2, top] };
+  const round = (x) => Number(x.toPrecision(3));
+  const axis = { xLabel: 'speed m/s', xDomain: [0, top], xTicks: [0, round(top / 2), round(top)] };
   const line = (id, label, color, key, extra = {}) => ({ id, label, color, points: rows.map((r) => ({ x: r.speed_m_s, y: r[key] })), ...extra });
   const tail = rows.some((r) => r.tail_power_w > 0);
-  const limit = (s.max_speed_limit || []).map((k) => LIMITS[k] || k).join(' and ');
   return <section aria-label="Forward flight" className="flex flex-col gap-4">
     <dl className="m-0 grid grid-cols-2 gap-4 rounded-lg border border-nv-line p-4 lg:grid-cols-4">
       <Metric label="Best range" value={s.best_range_km == null ? '—' : formatValue(s.best_range_km, 3)} unit="km"
