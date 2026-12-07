@@ -26,6 +26,7 @@ from . import control, drone, economics, farm, fem, marine, optimization, perfor
 from .catalog import BLOCKS
 from .constraints import evaluate_check, normalise, penalty, report
 from .expressions import ExpressionError, evaluate
+from .rotorcraft import mbdyn_rotor
 
 NAME = re.compile(r'^[A-Za-z_][A-Za-z0-9_]{0,63}$')
 SPEC_ROOTS = {'geometry', 'operating', 'fluid', 'corrections', 'marine', 'section', 'method', 'azimuth_tubes'}
@@ -721,7 +722,7 @@ LONG = {'sweep': _sweep, 'optimizer': _optimizer, 'openfast_run': _openfast_run,
         'performance_map': performance.performance_map, 'cp_flexible': performance.cp_flexible,
         'design_optimizer': optimization.design_optimizer, 'pareto_optimizer': optimization.pareto_optimizer,
         'multi_fidelity': optimization.multi_fidelity, 'calculix_blade_modes': fem.calculix_blade_modes,
-        'wind_farm': farm.wind_farm, 'dust_rotor': farm.dust_rotor,
+        'wind_farm': farm.wind_farm, 'dust_rotor': farm.dust_rotor, 'mbdyn_rotor': mbdyn_rotor,
         'rotor_dynamics': control.rotor_dynamics, 'control_simulation': control.control_simulation,
         'turbine_linear_model': control.turbine_linear_model, 'load_cases': control.load_cases,
         'drone_performance': lambda node, args, cancelled: drone.performance(node, args)}

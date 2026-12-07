@@ -60,10 +60,11 @@ const tubularOnly = ['base_diameter_m', 'top_diameter_m', 'wall_thickness_m', 'y
 const BlockKind = createContext('');
 const BlockConfig = createContext({});
 // External program used by a block's integration_id setting (null: the block runs natively with these settings).
-const ADAPTER_NAMES = { openfast: 'OpenFAST', calculix: 'CalculiX', dust: 'DUST', pywake: 'PyWake' };
+const ADAPTER_NAMES = { openfast: 'OpenFAST', calculix: 'CalculiX', dust: 'DUST', pywake: 'PyWake', mbdyn: 'MBDyn' };
 function adapterFor(kind, config) {
   if (kind === 'Blade shell modes (CalculiX)') return 'calculix';
   if (kind === 'DUST rotor (vortex particles)') return 'dust';
+  if (kind === 'MBDyn rotor (aeroelastic)') return 'mbdyn';
   if (kind === 'Wind farm AEP') return config?.engine === 'pywake' ? 'pywake' : null;
   return 'openfast';
 }

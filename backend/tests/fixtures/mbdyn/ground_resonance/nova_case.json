@@ -1,0 +1,167 @@
+{
+ "case": "ground_resonance",
+ "layout": "single",
+ "hub_type": "articulated",
+ "inflow": "uniform",
+ "omega_rad_s": 141.3716694115407,
+ "radius_m": 0.7,
+ "blades": 3,
+ "density_kg_m3": 1.225,
+ "precone_deg": 0.0,
+ "collective_deg": 5.075090664767033,
+ "cyclic_deg": [
+  0.0,
+  0.0
+ ],
+ "forward_speed_m_s": 0.0,
+ "main": {
+  "time_step_s": 0.001851851851851852,
+  "final_time_s": 1.777777777777778,
+  "period_s": 0.044444444444444446,
+  "steps_per_revolution": 24,
+  "revolutions": 40,
+  "labels": {
+   "support": {
+    "node": 2,
+    "mass_kg": 4.55,
+    "stiffness_n_m": 2874.028801597221,
+    "damping_ns_m": 11.435397259066848,
+    "frequency_hz": 4.0,
+    "push_end_time_s": 0.0022222222222222222
+   },
+   "rotors": [
+    {
+     "label": 1,
+     "hub": 1000,
+     "sign": 1,
+     "centre_m": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "blades": [
+      {
+       "index": 1,
+       "psi0_rad": 0.0,
+       "flap": 1101,
+       "lag": 1102,
+       "teeter_sign": null,
+       "node": 1109,
+       "pitch": 1108
+      },
+      {
+       "index": 2,
+       "psi0_rad": 2.0943951023931953,
+       "flap": 1201,
+       "lag": 1202,
+       "teeter_sign": null,
+       "node": 1209,
+       "pitch": 1208
+      },
+      {
+       "index": 3,
+       "psi0_rad": 4.1887902047863905,
+       "flap": 1301,
+       "lag": 1302,
+       "teeter_sign": null,
+       "node": 1309,
+       "pitch": 1308
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "vacuum": {
+  "time_step_s": 0.001851851851851852,
+  "final_time_s": 0.35555555555555557,
+  "period_s": 0.044444444444444446,
+  "steps_per_revolution": 24,
+  "revolutions": 8,
+  "labels": {
+   "rotors": [
+    {
+     "label": 1,
+     "hub": 1000,
+     "sign": 1,
+     "centre_m": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "blades": [
+      {
+       "index": 1,
+       "psi0_rad": 0.0,
+       "flap": 1101,
+       "lag": 1102,
+       "teeter_sign": null,
+       "node": 1109,
+       "pitch": 1108
+      },
+      {
+       "index": 2,
+       "psi0_rad": 2.0943951023931953,
+       "flap": 1201,
+       "lag": 1202,
+       "teeter_sign": null,
+       "node": 1209,
+       "pitch": 1208
+      },
+      {
+       "index": 3,
+       "psi0_rad": 4.1887902047863905,
+       "flap": 1301,
+       "lag": 1302,
+       "teeter_sign": null,
+       "node": 1309,
+       "pitch": 1308
+      }
+     ]
+    }
+   ],
+   "kick": {
+    "flap": {
+     "rotor": 0,
+     "blade": 0,
+     "end_time_s": 0.0022222222222222222
+    },
+    "lag": {
+     "rotor": 0,
+     "blade": 1,
+     "end_time_s": 0.0022222222222222222
+    }
+   }
+  }
+ },
+ "files": [
+  "rotor.mbd",
+  "rotor_vacuum.mbd",
+  "nova_polar.c81",
+  "nova_case.json"
+ ],
+ "closed_form": {
+  "rotor_rpm": 1350.0000000000002,
+  "thrust_per_rotor_n": 49.033249999999995,
+  "main_rotor_torque_nm": 2.913303742755972,
+  "coning_deg": 0.8655195187547626,
+  "flap_frequency_per_rev": 1.038723913473187,
+  "lag_frequency_per_rev": 0.3611575592573076,
+  "flapping_per_cyclic": 1.0572258538320505,
+  "flap_phase_lag_deg": 81.13127643590326,
+  "longitudinal_flapping_deg": 0.9366299201342214,
+  "lateral_flapping_deg": 0.09187656208440123,
+  "collective_hover_deg": 5.075090664767033,
+  "lock_number": 3.7846306596814405,
+  "lag_damping_ratio": 0.009444939168359891,
+  "hover_power_w": 439.47132939440905
+ },
+ "outputs": [
+  "rotor.out",
+  "rotor.jnt",
+  "rotor.rot",
+  "rotor_vacuum.out",
+  "rotor_vacuum.jnt",
+  "rotor.mov"
+ ]
+}

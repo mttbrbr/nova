@@ -1,0 +1,307 @@
+"""MBDyn rotor head: case writing, output reading on fixtures from real runs, the adapter and the runner with a stand-in
+executable, and (with NOVA_MBDYN pointing to the mbdyn executable) a real run compared with the closed form.
+
+The fixtures in tests/fixtures/mbdyn were written by MBDyn (develop branch) for the model rotor of FIXTURE_ROTOR /
+FIXTURE_HEAD, cut to the lines and columns the reader uses and rounded to 8 significant digits.
+"""
+import json
+import math
+import os
+import re
+import shutil
+import stat
+import sys
+import tempfile
+import textwrap
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+import pytest
+
+import database
+from nova.adapters.base import AdapterConfiguration, AdapterError, execute_adapter
+from nova.adapters.mbdyn import MBDynAdapter
+from nova.adapters.registry import descriptors
+from nova.application import mbdyn_rotor
+from nova.blocks import rotorcraft
+from nova.blocks.catalog import BLOCKS
+from nova.infrastructure import library
+from nova.physics import helicopter, mbdyn_case
+
+FIXTURES = Path(__file__).parent / 'fixtures' / 'mbdyn'
+R = 8.18
+FR = 0.7
+FIXTURE_ROTOR = {'radius_m': FR, 'blades': 3,
+                 'stations': [{'radius_m': float(x), 'chord_m': 0.06, 'twist_deg': -10 * (x / FR - 0.75)} for x in np.linspace(0.15 * FR, FR, 8)]}
+FIXTURE_HEAD = {'rpm': 1350, 'flap_hinge_offset_pct': 5.0, 'lag_hinge_offset_pct': 8.0, 'blade_mass_kg': 0.15, 'lag_damper_nms_per_rad': 0.02,
+                'support': {'body_frequency_hz': 4.0, 'body_damping_ratio': 0.05}}
+FIXTURE_OPTIONS = {'cyclic': dict(case='cyclic', revolutions=3, steps_per_revolution=24, cyclic_deg=[0.0, 2.0], segments=2, gauss_points=3),
+                   'ground_resonance': dict(case='ground_resonance', revolutions=40, steps_per_revolution=24, segments=2, gauss_points=3)}
+
+
+def uh60_like(blades=4):
+    r = np.linspace(0.15 * R, R, 20)
+    return {'radius_m': R, 'blades': blades, 'stations': [{'radius_m': x, 'chord_m': 0.53, 'twist_deg': -18 * (x / R - 0.75)} for x in r]}
+
+
+HEAD = {'rpm': 258, 'flap_hinge_offset_pct': 4.66, 'blade_mass_kg': 116}
+
+
+def control_count(text, key):
+    return int(re.search(rf'{key}: (\d+);', text)[1])
+
+
+# ---------------------------------------------------------------- case writing
+def test_hover_deck_structure_and_numbers(tmp_path):
+    info = mbdyn_case.write(tmp_path, uh60_like(), HEAD, 7500, 'single')
+    deck = (tmp_path / 'rotor.mbd').read_text()
+    closed = helicopter.analyse(uh60_like(), HEAD, 7500)['values']
+    # the control-data counts match the cards
+    assert control_count(deck, 'structural nodes') == len(re.findall(r'^\tstructural: ', deck, re.M)) == 1 + 1 + 4 * 3
+    assert control_count(deck, 'joints') == len(re.findall(r'^\tjoint: ', deck, re.M)) == 2 + 4 * 3
+    assert control_count(deck, 'rigid bodies') == len(re.findall(r'^\tbody: ', deck, re.M)) == 4
+    assert control_count(deck, 'aerodynamic elements') == len(re.findall(r'^\taerodynamic body: ', deck, re.M)) == 4 * 4
+    assert 'induced velocity: 1, rotor, 1, 1000, induced velocity, uniform' in deck
+    # rotor speed, blade mass, the hinges at the offsets, the trimmed collective in the pitch drive
+    omega = 258 * math.pi / 30
+    assert f'const, {omega:.10g};' in deck
+    assert re.search(r'body: 1109, 1109, 116, ', deck)
+    flap = re.search(r'structural: 1101, static, ([-\d.e]+), ([-\d.e]+), ([-\d.e]+),', deck)
+    assert float(flap[1]) == pytest.approx(0.0466 * R)
+    lag = re.search(r'structural: 1102, static, ([-\d.e]+),', deck)
+    assert float(lag[1]) == pytest.approx(0.06 * R)
+    assert f'"{math.radians(closed["collective_hover_deg"]):.10g} + ' in deck
+    assert info['closed_form']['thrust_per_rotor_n'] == pytest.approx(closed['thrust_per_rotor_n'])
+    assert info['main']['time_step_s'] == pytest.approx(2 * math.pi / omega / 72)
+    # the vacuum deck has no aerodynamics and kicks blade 1 in flap and blade 2 in lag
+    vacuum = (tmp_path / 'rotor_vacuum.mbd').read_text()
+    assert 'aerodynamic body' not in vacuum and 'air properties' not in vacuum
+    assert len(re.findall(r'^\tcouple: ', vacuum, re.M)) == 2 == control_count(vacuum, 'forces')
+    assert set(info['vacuum']['labels']['kick']) == {'flap', 'lag'}
+
+
+def test_airfoil_table_is_the_closed_form_polar():
+    text = mbdyn_case.c81(5.73, 0.011)
+    header, *rows = text.splitlines()
+    counts = [int(x) for x in header.split(';')[1].split()]
+    assert counts[0] == 2 and counts[1] == counts[3] == counts[5]
+    n = counts[1]
+    lift = {float(r.split()[0]): float(r.split()[1]) for r in rows[1:1 + n]}
+    drag = {float(r.split()[0]): float(r.split()[1]) for r in rows[2 + n:2 + 2 * n]}
+    assert lift[5.0] == pytest.approx(5.73 * math.radians(5.0), rel=1e-5)
+    assert lift[-180.0] == pytest.approx(0.0, abs=1e-6) and lift[180.0] == pytest.approx(0.0, abs=1e-6)
+    assert drag[0.0] == pytest.approx(0.011)
+    assert drag[90.0] > 1.5
+
+
+def test_layouts_hubs_and_options(tmp_path):
+    teeter = mbdyn_case.write(tmp_path / 't', uh60_like(2), {**HEAD, 'hub_type': 'teetering', 'precone_deg': 2.5}, 3000)
+    deck = (tmp_path / 't' / 'rotor.mbd').read_text()
+    assert teeter['main']['labels']['rotors'][0]['teeter'] == 1001
+    assert 'joint: 1001, revolute hinge' in deck and 'deformable hinge' not in deck
+    assert all(b['lag'] is None and b['flap'] is None for b in teeter['main']['labels']['rotors'][0]['blades'])
+    coax = mbdyn_case.write(tmp_path / 'c', uh60_like(), {**HEAD, 'coaxial': {'spacing_m': 1.0}}, 7500, 'coaxial')
+    deck = (tmp_path / 'c' / 'rotor.mbd').read_text()
+    omega = 258 * math.pi / 30
+    assert f'const, {omega:.10g};' in deck and f'const, {-omega:.10g};' in deck
+    assert [r['centre_m'][2] for r in coax['main']['labels']['rotors']] == [0.5, -0.5]
+    assert control_count(deck, 'induced velocity elements') == 2
+    tandem = mbdyn_case.write(tmp_path / 'd', uh60_like(), {**HEAD, 'tandem': {'separation_m': 14.0}}, 7500, 'tandem')
+    assert [r['centre_m'][0] for r in tandem['main']['labels']['rotors']] == [-7.0, 7.0]
+    # springs, damper and pitch–flap coupling
+    mbdyn_case.write(tmp_path / 'h', uh60_like(), {**HEAD, 'hub_type': 'hingeless', 'flap_spring_nm_per_rad': 2e5, 'lag_spring_nm_per_rad': 5e5,
+                                                   'lag_damper_nms_per_rad': 4e4, 'delta3_deg': 30}, 7500, case='cyclic', cyclic_deg=(1.0, 0.0))
+    deck = (tmp_path / 'h' / 'rotor.mbd').read_text()
+    assert 'joint: 1111, deformable hinge' in deck and 'diag, 0., 0., 200000, diag, 0., 0., 0;' in deck
+    assert 'diag, 0., 0., 500000, diag, 0., 0., 40000;' in deck
+    assert f'element, 1101, joint, string, "rz", linear, 0., {-math.tan(math.radians(30)):.10g}' in deck
+    # ground resonance: the body on springs and the push
+    gr = mbdyn_case.write(tmp_path / 'g', uh60_like(), {**HEAD, 'support': {'body_frequency_hz': 2.0, 'body_damping_ratio': 0.05}}, 7500,
+                          case='ground_resonance')
+    deck = (tmp_path / 'g' / 'rotor.mbd').read_text()
+    support = gr['main']['labels']['support']
+    assert support['stiffness_n_m'] == pytest.approx(support['mass_kg'] * (2 * math.pi * 2.0) ** 2)
+    assert 'deformable displacement joint' in deck and 'force: 2, absolute, 2' in deck
+    assert 'induced velocity: 1, rotor, 2, 1000' in deck
+    assert gr['outputs'][-1] == 'rotor.mov'
+
+
+def test_invalid_cases(tmp_path):
+    with pytest.raises(mbdyn_case.MBDynCaseError, match='body'):
+        mbdyn_case.write(tmp_path, uh60_like(), HEAD, 7500, case='ground_resonance')
+    with pytest.raises(mbdyn_case.MBDynCaseError, match='lag hinge'):
+        mbdyn_case.write(tmp_path, uh60_like(2), {**HEAD, 'hub_type': 'teetering', 'support': {'body_frequency_hz': 2.0}}, 3000,
+                         case='ground_resonance')
+    with pytest.raises(mbdyn_case.MBDynCaseError):
+        mbdyn_case.write(tmp_path, uh60_like(), HEAD, 7500, case='autorotation')
+    with pytest.raises(mbdyn_case.MBDynCaseError):
+        mbdyn_case.write(tmp_path, uh60_like(), HEAD, 7500, steps_per_revolution=10)
+    with pytest.raises(mbdyn_case.MBDynCaseError):
+        mbdyn_case.write(tmp_path, uh60_like(), {'hub_type': 'teetering'}, 7500)
+
+
+# ---------------------------------------------------------------- output reading (fixtures from real runs)
+def test_cyclic_fixture_against_the_closed_form():
+    out = mbdyn_case.read_results(FIXTURES / 'cyclic')
+    closed = helicopter.analyse(FIXTURE_ROTOR, FIXTURE_HEAD, 5.0)['values']
+    assert out['samples'] == 25
+    assert out['thrust_n'] == pytest.approx(closed['thrust_per_rotor_n'], rel=0.03)
+    assert out['coning_deg'] == pytest.approx(closed['coning_deg'], rel=0.05)
+    assert out['flap_frequency_per_rev'] == pytest.approx(closed['flap_frequency_per_rev'], rel=0.01)
+    assert out['lag_frequency_per_rev'] == pytest.approx(closed['lag_frequency_per_rev'], rel=0.03)
+    assert out['flapping_per_cyclic'] == pytest.approx(closed['flapping_per_cyclic'], rel=0.03)
+    assert out['flap_phase_lag_deg'] == pytest.approx(closed['flap_phase_lag_deg'], abs=3.0)
+    # θ1s = 2°: the disk tilts back (β1c < 0), ν > 1 leaves a small β1s
+    assert out['flap_1c_deg'] == pytest.approx(-2.06, abs=0.01) and 0 < out['flap_1s_deg'] < 0.5
+    assert out['power_w'] == pytest.approx(out['torque_nm'] * 1350 * math.pi / 30)
+
+
+def test_ground_resonance_fixture_decays():
+    out = mbdyn_case.read_results(FIXTURES / 'ground_resonance')
+    gr = out['ground_resonance']
+    assert gr['stable'] and -3 < gr['growth_rate_1_s'] < -0.1
+    assert gr['body_response_hz'] == pytest.approx(4.0, rel=0.25)
+    assert 0 < gr['damping_ratio'] < 0.2
+    assert len(gr['body_time_s']) == len(gr['body_amplitude_m']) > 50
+    assert 'flap_frequency_per_rev' not in out          # the fixture keeps no vacuum run
+
+
+def test_reader_helpers():
+    t = np.linspace(0, 10, 2001)
+    assert mbdyn_case._frequency(t, np.sin(2 * math.pi * 1.5 * t)) == pytest.approx(1.5, rel=1e-3)
+    assert mbdyn_case._growth(t, np.exp(-0.3 * t) * np.sin(2 * math.pi * 2 * t), 0.5) == pytest.approx(-0.3, rel=0.05)
+    psi = np.linspace(0, 2 * math.pi, 50)
+    np.testing.assert_allclose(mbdyn_case._harmonics(psi, 0.1 + 0.02 * np.cos(psi) - 0.03 * np.sin(psi)), [0.1, 0.02, -0.03], atol=1e-12)
+    assert list(mbdyn_case._times('# x\nStep 0 0 0 1 0 0 0 1\nStep 1 0.5 0.5 3 0 0 0 1\nStep 2 1.0 0.5 3 0 0 0 0\n')) == [0.0, 0.5]
+    with pytest.raises(mbdyn_case.MBDynCaseError):
+        mbdyn_case._table('1101 0.1 x\n')
+
+
+# ---------------------------------------------------------------- adapter, runner, block (stand-in executable)
+def stand_in(directory, fixture):
+    """A fake mbdyn: -v prints the banner, -f <deck> -o <name> copies the fixture outputs <name>.*"""
+    path = Path(directory) / 'mbdyn'
+    path.write_text(textwrap.dedent(f'''\
+        #!{sys.executable}
+        import shutil, sys
+        from pathlib import Path
+        args = sys.argv[1:]
+        if args == ['-v']:
+            print('MBDyn - MultiBody Dynamics develop'); sys.exit(0)
+        name = args[args.index('-o') + 1]
+        assert Path(args[args.index('-f') + 1]).is_file() and Path('nova_polar.c81').is_file()
+        for f in Path({str(fixture)!r}).glob(name + '.*'):
+            shutil.copy(f, f.name)
+        for ext in ('out', 'jnt'):
+            Path(name + '.' + ext).touch()
+        '''))
+    path.chmod(path.stat().st_mode | stat.S_IEXEC)
+    return path
+
+
+def test_adapter_is_registered_and_probes(tmp_path):
+    ids = {d['id']: d for d in descriptors()}
+    assert ids['mbdyn']['license'] == 'GPL-2.1 (external solver, installed independently)'
+    adapter = MBDynAdapter()
+    probe = adapter.probe(AdapterConfiguration(stand_in(tmp_path, FIXTURES / 'cyclic')))
+    assert probe['available'] and probe['compatible'] and probe['version'] == 'develop'
+    missing = adapter.probe(AdapterConfiguration(tmp_path / 'nothing'))
+    assert not missing['available']
+    with pytest.raises(AdapterError):
+        adapter.validate({'case_directory': str(tmp_path), 'case': 'hover'}, AdapterConfiguration(tmp_path / 'mbdyn'))
+
+
+def test_adapter_runs_both_stages(tmp_path):
+    exe = stand_in(tmp_path, FIXTURES / 'cyclic')
+    source = tmp_path / 'case'
+    mbdyn_case.write(source, FIXTURE_ROTOR, FIXTURE_HEAD, 5.0, **FIXTURE_OPTIONS['cyclic'])
+    output = execute_adapter(MBDynAdapter(), AdapterConfiguration(exe), {'case_directory': str(source), 'case': 'cyclic'}, tmp_path / 'runs')
+    assert [list(s['command'][1:]) for s in output['provenance']['stages']] == [['-f', 'rotor_vacuum.mbd', '-o', 'rotor_vacuum'],
+                                                                          ['-f', 'rotor.mbd', '-o', 'rotor']]
+    result = mbdyn_case.results_from_texts(output['data']['texts'], json.loads(output['data']['info']))
+    assert result['flapping_per_cyclic'] == pytest.approx(1.04, abs=0.01)
+
+
+@pytest.fixture
+def integration_db(tmp_path):
+    with patch.object(database, 'DB_PATH', tmp_path / 'nova.db'):
+        database.init_database()
+        library.initialize()
+        yield tmp_path
+
+
+def configure(path):
+    library.save('integration', {'schema_version': 1, 'adapter_id': 'mbdyn', 'executable': str(path), 'environment_kind': 'local_executable',
+                                 'options': {}, 'probe': {'version': 'develop'}})
+
+
+def test_runner_compares_with_the_closed_form(integration_db):
+    with pytest.raises(mbdyn_rotor.MBDynRunError, match='Settings → Integrations'):
+        mbdyn_rotor.run(FIXTURE_ROTOR, FIXTURE_HEAD, 5.0, 'single', 1.225, FIXTURE_OPTIONS['cyclic'])
+    configure(stand_in(integration_db, FIXTURES / 'cyclic'))
+    out = mbdyn_rotor.run(FIXTURE_ROTOR, FIXTURE_HEAD, 5.0, 'single', 1.225, FIXTURE_OPTIONS['cyclic'])
+    rows = {r['key']: r for r in out['comparison']}
+    assert {'thrust_n', 'torque_nm', 'coning_deg', 'flap_frequency_per_rev', 'flapping_per_cyclic', 'flap_phase_lag_deg'} <= set(rows)
+    assert abs(rows['thrust_n']['difference_pct']) < 3 and abs(rows['flap_frequency_per_rev']['difference_pct']) < 1
+    # the closed-form torque carries κ = 1.15 on the induced power, MBDyn's momentum inflow does not
+    assert rows['torque_nm']['difference_pct'] < 0
+    assert out['program'] == 'develop' and any('κ = 1.15' in n for n in out['notes'])
+    (integration_db / 'gr').mkdir()
+    configure(stand_in(integration_db / 'gr', FIXTURES / 'ground_resonance'))
+    records = [r for r in library.list_records('integration') if r['adapter_id'] == 'mbdyn']
+    gr_id = next(r['id'] for r in records if '/gr/' in r['executable'])
+    out = mbdyn_rotor.run(FIXTURE_ROTOR, FIXTURE_HEAD, 5.0, 'single', 1.225, {**FIXTURE_OPTIONS['ground_resonance'], 'integration_id': gr_id})
+    assert out['ground_resonance']['stable'] and not out['diverged']
+    with pytest.raises(mbdyn_rotor.MBDynRunError):
+        mbdyn_rotor.run(FIXTURE_ROTOR, FIXTURE_HEAD, 5.0, 'single', 1.225, {'case': 'cyclic', 'cyclic_deg': [0, 0]})
+
+
+def test_block_and_drone_action(integration_db):
+    assert BLOCKS['mbdyn_rotor']['category'] == 'Solvers' and BLOCKS['mbdyn_rotor']['label'] == 'MBDyn rotor (aeroelastic)'
+    with pytest.raises(rotorcraft.RotorcraftBlockError, match='single-rotor'):
+        rotorcraft.mbdyn_rotor({'config': {}}, {'vehicle': {'configuration': 'quad_x', 'mass_kg': 2.0}, 'spec': {'kind': 'propeller'}})
+    from nova.application import drone
+    config = drone.default()
+    config['vehicle']['configuration'] = 'quad_x'
+    with pytest.raises(drone.DroneServiceError, match='single-rotor'):
+        drone.rotor_head_mbdyn(config)
+    config['vehicle']['configuration'] = 'single'
+    config['propeller']['source'] = 'parametric'
+    with pytest.raises(drone.DroneServiceError, match='Integrations'):
+        drone.rotor_head_mbdyn(config)
+
+
+# ---------------------------------------------------------------- the real program
+@pytest.mark.skipif(not os.environ.get('NOVA_MBDYN'), reason='set NOVA_MBDYN to the mbdyn executable to run MBDyn')
+def test_real_mbdyn_hover_matches_the_closed_form(tmp_path):
+    exe = Path(os.environ['NOVA_MBDYN'])
+    source = tmp_path / 'case'
+    info = mbdyn_case.write(source, uh60_like(), HEAD, 7500, 'single')
+    output = execute_adapter(MBDynAdapter(), AdapterConfiguration(exe), {'case_directory': str(source), 'case': 'hover'}, tmp_path / 'runs')
+    out = mbdyn_case.results_from_texts(output['data']['texts'], json.loads(output['data']['info']))
+    closed = info['closed_form']
+    assert out['thrust_n'] == pytest.approx(closed['thrust_per_rotor_n'], rel=0.03)
+    assert out['coning_deg'] == pytest.approx(closed['coning_deg'], rel=0.08)
+    assert out['flap_frequency_per_rev'] == pytest.approx(closed['flap_frequency_per_rev'], rel=0.01)
+    assert out['lag_frequency_per_rev'] == pytest.approx(closed['lag_frequency_per_rev'], rel=0.05)
+    # power against the closed form without the induced-power factor (MBDyn's momentum inflow has κ = 1)
+    omega = 258 * math.pi / 30
+    induced = closed['thrust_per_rotor_n'] * math.sqrt(closed['thrust_per_rotor_n'] / (2 * 1.225 * math.pi * R**2))
+    ideal = closed['main_rotor_torque_nm'] * omega - (helicopter.KAPPA - 1) * induced
+    assert out['power_w'] == pytest.approx(ideal, rel=0.05)
+    shutil.rmtree(tmp_path / 'runs', ignore_errors=True)
+
+
+@pytest.mark.skipif(not os.environ.get('NOVA_MBDYN'), reason='set NOVA_MBDYN to the mbdyn executable to run MBDyn')
+def test_real_mbdyn_coaxial_rotors_share_the_weight():
+    with tempfile.TemporaryDirectory() as tmp:
+        source = Path(tmp) / 'case'
+        mbdyn_case.write(source, uh60_like(), HEAD, 7500, 'coaxial', revolutions=4)
+        output = execute_adapter(MBDynAdapter(), AdapterConfiguration(Path(os.environ['NOVA_MBDYN'])),
+                                 {'case_directory': str(source), 'case': 'hover'}, Path(tmp) / 'runs')
+        out = mbdyn_case.results_from_texts(output['data']['texts'], json.loads(output['data']['info']))
+        upper, lower = out['rotors']
+        assert upper['thrust_n'] == pytest.approx(lower['thrust_n'], rel=1e-3)
+        assert upper['torque_nm'] == pytest.approx(lower['torque_nm'], rel=1e-3)
+        assert out['thrust_total_n'] == pytest.approx(7500 * helicopter.G, rel=0.03)

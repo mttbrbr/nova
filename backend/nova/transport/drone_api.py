@@ -11,6 +11,7 @@ def _on_blade(action, **options):
 router = section_router('drone', 'drone', service, service.DroneServiceError, lambda s: True,
                         {'performance': _on_blade(service.performance), 'acoustics': _on_blade(service.acoustics),
                          'flight': _on_blade(service.flight, compare=True), 'workflow': _on_blade(service.workflow),
-                         'gazebo': _on_blade(service.gazebo_world), 'rotor_head': _on_blade(service.rotor_head)},
+                         'gazebo': _on_blade(service.gazebo_world), 'rotor_head': _on_blade(service.rotor_head),
+                         'rotor_head_mbdyn': _on_blade(service.rotor_head_mbdyn)},
                         '',
                         apply=lambda stored, config, settings, spec: service.apply_optimum(config, settings, spec))

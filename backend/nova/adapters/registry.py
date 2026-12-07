@@ -17,12 +17,14 @@ def ensure_builtins():
         if not _builtins_loaded:
             from nova.adapters.calculix import CalculiXAdapter
             from nova.adapters.dust import DustAdapter
+            from nova.adapters.mbdyn import MBDynAdapter
             from nova.adapters.openfast import OpenFASTAdapter
             from nova.adapters.pywake import PyWakeAdapter
             register(PyWakeAdapter())
             register(OpenFASTAdapter())
             register(CalculiXAdapter())
             register(DustAdapter())
+            register(MBDynAdapter())
             _builtins_loaded = True
 
 

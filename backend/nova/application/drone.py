@@ -144,6 +144,27 @@ def rotor_head(config, canonical=None, airfoil=None):
     return out
 
 
+def rotor_head_mbdyn(config, canonical=None, airfoil=None):
+    """The aeroelastic check of the rotor head with MBDyn (Settings → Integrations) next to the closed form; the run options
+    and the integration are in ``config['rotor_head']['mbdyn']``."""
+    from nova.application import mbdyn_rotor
+    from nova.blocks.rotorcraft import blade
+    layout = HELICOPTER_LAYOUTS.get((config.get('vehicle') or {}).get('configuration'))
+    if layout is None:
+        raise DroneServiceError('The rotor head is for single-rotor, coaxial and tandem vehicles: choose one in Configuration')
+    head = copy.deepcopy(config.get('rotor_head') or {})
+    run_options = head.pop('mbdyn', None) or {}
+    try:
+        spec, notes = propeller_spec(config, canonical, airfoil)
+        geometry, density = blade(spec)
+        vehicle = _vehicle(config)
+        out = mbdyn_rotor.run(geometry, head, vehicle['mass_kg'], layout, density, run_options)
+    except (mbdyn_rotor.MBDynRunError, helicopter.HelicopterError, drone.DroneError, ValueError, KeyError) as exc:
+        raise DroneServiceError(str(exc)) from exc
+    out['notes'] = notes + out['notes']
+    return out
+
+
 def acoustics(config, canonical=None, airfoil=None):
     """Noise of the vehicle at one flight condition (hover or forward flight at a speed): directivity in the vertical plane
     through the flight direction, spectrum in the loudest direction and the level against distance. Each rotor by

@@ -630,7 +630,7 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
         hasResult={Boolean(structure ? summary?.frame_modes : lensView === 'rotor_head' ? rotorHead : performance)} compare={structure ? null : versionsCompare} />}
       title={structure ? 'Frame' : 'Vehicle'} sections={sections} open={open} onOpen={(id) => { setSheetOpen(id); if (id === 'wing' && vtolOut) setLens('cruise'); }}
       views={structure ? null : sheetViews} view={lensView} onView={setLens}
-      centre={<>{error && <Notice tone="err">{error}</Notice>}{structure ? structureCentre : lensView === 'rotor_head' ? <RotorHeadCentre result={rotorHead} busy={busy} onRun={() => act('rotor_head')} /> : vehicleCentre}</>}
+      centre={<>{error && <Notice tone="err">{error}</Notice>}{structure ? structureCentre : lensView === 'rotor_head' ? <RotorHeadCentre result={rotorHead} busy={busy} onRun={() => act('rotor_head')} mbdyn={{ simulationId: simulation.id, body, onNavigate }} /> : vehicleCentre}</>}
       side={<>
         {runCard}
         {optimisationCard}

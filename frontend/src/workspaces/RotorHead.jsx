@@ -2,6 +2,7 @@ import { formatValue } from '../lib/blade.js';
 import LineChart from '../ui/LineChart.jsx';
 import { Metric, Notice, Segmented } from '../ui/controls.jsx';
 import { NumberInput, ReadyCard } from './sectionKit.jsx';
+import RotorHeadMbdyn from './RotorHeadMbdyn.jsx';
 
 // The rotor head of a helicopter-type drone (single rotor with a tail rotor, coaxial pair, tandem): hub type and
 // hinges, blade pitch control through the swashplate, anti-torque, flybar, ground resonance. Inputs live in the
@@ -211,7 +212,7 @@ function ForwardFlight({ result }) {
   </section>;
 }
 
-export function RotorHeadCentre({ result, busy, onRun }) {
+export function RotorHeadCentre({ result, busy, onRun, mbdyn }) {
   if (!result) return <ReadyCard title="Ready to compute the rotor head" estimate="Under a second" runLabel="Compute rotor head" onRun={onRun} busy={busy}
     detail="Hover and forward-flight trim, power, endurance and range, blade flapping, hub moment and control power, swashplate mixing, anti-torque, flybar and the ground-resonance check, from the blade of the Propeller section." />;
   const v = result.values;
@@ -244,6 +245,7 @@ export function RotorHeadCentre({ result, busy, onRun }) {
         <th scope="row" className="py-1.5 text-left font-normal">{m.servo}</th><td className="py-1.5 text-right font-mono">{formatValue(m.azimuth_deg, 3)}</td>
         <td className="py-1.5 text-right font-mono">{formatValue(m.collective, 3)}</td><td className="py-1.5 text-right font-mono">{formatValue(m.longitudinal, 3)}</td>
         <td className="py-1.5 text-right font-mono">{formatValue(m.lateral, 3)}</td></tr>)}</tbody></table>}
+    {mbdyn && <RotorHeadMbdyn {...mbdyn} />}
   </>;
 }
 
