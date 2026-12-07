@@ -1,3 +1,4 @@
+import { PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 // Resizable columns of the three-band pages: the left sheet and the right panel are dragged by their inner edge
@@ -49,7 +50,9 @@ export function usePanes(key, { left = [340, 360], right = [480, 600], min = MIN
     if (live) setStored(next); else save(next);
     window.dispatchEvent(new Event('resize'));  // charts and 3-D views measure their box on resize
   };
-  return { widths, defaults, set, save, stored, min, style: { '--nv-left': `${widths.left}px`, '--nv-right': `${widths.right}px` } };
+  const hidden = Boolean(stored.hidden);
+  const toggle = () => { save({ ...stored, hidden: !hidden }); window.dispatchEvent(new Event('resize')); };
+  return { widths, defaults, set, save, stored, min, hidden, toggle, style: { '--nv-left': `${widths.left}px`, '--nv-right': `${widths.right}px` } };
 }
 
 // The drag handle on the inner edge of a column, a child of the (positioned) grid that carries panes.style, so it stays
@@ -94,4 +97,15 @@ export function PaneHandle({ panes, side, label, className = '' }) {
     className={`group absolute inset-y-0 z-20 w-2 cursor-col-resize touch-none focus-visible:outline-none ${className}`}>
     <span aria-hidden="true" className={`nv-ease absolute inset-y-0 left-1/2 w-[2px] -translate-x-1/2 rounded-full ${dragging ? 'bg-nv-accent' : 'bg-transparent group-hover:bg-nv-accent/60 group-focus-visible:bg-nv-accent'}`} />
   </div>;
+}
+
+// Shows or hides the right panel at xl widths: a round button straddling the panel's edge (the screen edge when hidden).
+export function PanelToggle({ panes, label = 'results panel' }) {
+  const Icon = panes.hidden ? PanelRightOpen : PanelRightClose;
+  return <button type="button" onClick={panes.toggle} aria-pressed={!panes.hidden}
+    aria-label={`${panes.hidden ? 'Show' : 'Hide'} the ${label}`} title={`${panes.hidden ? 'Show' : 'Hide'} the ${label}`}
+    style={{ right: panes.hidden ? '10px' : 'calc(var(--nv-right) - 13px)' }}
+    className="nv-ease absolute top-3 z-30 hidden h-[26px] w-[26px] place-items-center rounded-full border border-nv-line bg-nv-chrome text-nv-muted hover:border-nv-accent/60 hover:text-nv-ink-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nv-accent xl:grid">
+    <Icon size={14} aria-hidden="true" />
+  </button>;
 }

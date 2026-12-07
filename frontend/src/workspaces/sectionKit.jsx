@@ -3,7 +3,7 @@ import { ArrowRight, ChevronDown, ChevronRight, Loader2, Minus, Play, Plus, Save
 import { request } from '../backend.js';
 import { Button, Disclosure, StatusDot } from '../ui/controls.jsx';
 import { CompareControl } from './compareKit.jsx';
-import { PaneHandle, usePanes } from '../ui/Panes.jsx';
+import { PaneHandle, PanelToggle, usePanes } from '../ui/Panes.jsx';
 
 // Shared pieces of the section pages (System, Power, Dynamics) so that every project type looks and works alike:
 // a sheet of collapsible groups on the left, results in the centre, context on the right, and in the header the same
@@ -122,9 +122,10 @@ export function SheetLayout({ header, title, sections, open, onOpen, views, view
   const panes = usePanes('sections', { left: [340, 360], right: [480, 600] });
   return <div className="relative flex min-h-0 flex-1 flex-col">
     {header}
-    <div style={panes.style} className="relative grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[var(--nv-left)_minmax(0,1fr)] xl:grid-cols-[var(--nv-left)_minmax(0,1fr)_var(--nv-right)] xl:overflow-hidden">
+    <div style={panes.style} className={`relative grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[var(--nv-left)_minmax(0,1fr)] xl:overflow-hidden ${panes.hidden ? '' : 'xl:grid-cols-[var(--nv-left)_minmax(0,1fr)_var(--nv-right)]'}`}>
       <PaneHandle panes={panes} side="left" label={`Resize the ${title.toLowerCase()} sheet`} className="hidden md:block" />
-      <PaneHandle panes={panes} side="right" label="Resize the results panel" className="hidden xl:block" />
+      {!panes.hidden && <PaneHandle panes={panes} side="right" label="Resize the results panel" className="hidden xl:block" />}
+      <PanelToggle panes={panes} />
       <aside aria-label={`${title} sheet`} className="flex min-w-0 flex-col gap-2 border-b border-nv-line px-4 py-5 md:row-span-2 md:border-b-0 md:border-r xl:row-span-1 xl:h-full xl:overflow-y-auto">
         <div className="px-2 pb-2"><span className="text-[15px] font-semibold">{title}</span></div>
         <nav aria-label={`${title} sections`} className="flex flex-col gap-2">
@@ -149,14 +150,14 @@ export function SheetLayout({ header, title, sections, open, onOpen, views, view
           })}
         </nav>
       </aside>
-      <main aria-label={`${title} view`} className="flex min-w-0 flex-col gap-5 p-5 xl:h-full xl:overflow-y-auto">
+      <main aria-label={`${title} view`} className={`flex min-w-0 flex-col gap-5 p-5 xl:h-full xl:overflow-y-auto ${panes.hidden ? 'xl:pr-12' : ''}`}>
         {views?.length > 1 && <div role="tablist" aria-label={`${title} views`} className="flex gap-1 border-b border-nv-line">
           {views.map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={view === id} onClick={() => onView(id)}
             className={`-mb-px border-b-2 px-3 py-2 text-[13px] font-medium ${view === id ? 'border-nv-accent text-nv-ink-strong' : 'border-transparent text-nv-muted hover:text-nv-ink'}`}>{label}</button>)}
         </div>}
         {centre}
       </main>
-      <section aria-label="Results and preview" className="flex min-w-0 flex-col gap-5 px-6 pb-6 md:col-start-2 xl:col-start-auto xl:h-full xl:overflow-y-auto xl:border-l xl:border-nv-line xl:py-6">
+      <section aria-label="Results and preview" className={`flex min-w-0 flex-col gap-5 px-6 pb-6 md:col-start-2 xl:col-start-auto xl:h-full xl:overflow-y-auto xl:border-l xl:border-nv-line xl:py-6 ${panes.hidden ? 'xl:hidden' : ''}`}>
         {side}
       </section>
     </div>
