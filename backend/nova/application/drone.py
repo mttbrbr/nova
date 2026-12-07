@@ -130,11 +130,16 @@ def rotor_head(config, canonical=None, airfoil=None):
         vehicle = _vehicle(config)
         stations = [{'radius_m': float(r), 'chord_m': float(c), 'twist_deg': float(t)}
                     for r, c, t in zip(rotor.radius_m, rotor.chord_m, rotor.twist_deg)]
-        out = helicopter.analyse({'radius_m': float(rotor.tip_radius_m), 'blades': int(rotor.blades), 'stations': stations},
-                                 config.get('rotor_head') or {}, vehicle['mass_kg'], layout, vehicle['inertia_kg_m2'], fluid.density_kg_m3)
+        blade = {'radius_m': float(rotor.tip_radius_m), 'blades': int(rotor.blades), 'stations': stations}
+        head = config.get('rotor_head') or {}
+        out = helicopter.analyse(blade, head, vehicle['mass_kg'], layout, vehicle['inertia_kg_m2'], fluid.density_kg_m3)
+        # forward-flight trim, power and the battery performance (the Power section numbers of a helicopter)
+        forward = helicopter.forward_performance(blade, head, vehicle['mass_kg'], layout, vehicle, fluid.density_kg_m3,
+                                                 config.get('speeds_m_s'), base=out)
     except (helicopter.HelicopterError, drone.DroneError, ValueError, KeyError) as exc:
         raise DroneServiceError(str(exc)) from exc
-    out['notes'] = notes + out['notes']
+    out['forward'], out['forward_curve'], out['forward_summary'] = forward['rows'], forward['curve'], forward['summary']
+    out['notes'] = notes + out['notes'] + forward['notes']
     out['vehicle'] = {'mass_kg': vehicle['mass_kg'], 'configuration': vehicle['configuration'], 'label': vehicle['label']}
     return out
 

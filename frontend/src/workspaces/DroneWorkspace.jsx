@@ -9,7 +9,7 @@ import DroneViewport, { rotorColor } from '../ui/DroneViewport.jsx';
 import RunCard from '../shell/RunCard.jsx';
 import { NoiseCharts, SourceTable } from './acousticsKit.jsx';
 import { announceSectionRun } from '../shell/useSectionStatus.js';
-import { HELICOPTER_LAYOUTS, RotorHeadCentre, RotorHeadSide, rotorHeadSections } from './RotorHead.jsx';
+import { ForwardCard, HELICOPTER_LAYOUTS, RotorHeadCentre, RotorHeadSide, rotorHeadSections } from './RotorHead.jsx';
 
 // Drone project sections (Vehicle, Propulsion, Control): the drone record of the open version, its performance
 // and its closed-loop flight. The propeller is the one of the Propeller (Design) section, or a parametric one.
@@ -676,6 +676,8 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
       {view === 'acoustics' && acoustics && <SourceTable sources={acoustics.spectrum.sources} />}
       {view === 'propulsion' && summary && card('At hover', [['current', `${formatValue(summary.hover_current_a, 3)} A`], ['electrical power', `${formatValue(summary.hover_power_w, 3)} W`],
         ['full-throttle current', `${formatValue(summary.full_throttle_current_a, 3)} A`], ['battery energy', `${formatValue(summary.battery_energy_wh, 3)} Wh`]])}
+      {view === 'propulsion' && heli && (rotorHead?.forward_summary ? <ForwardCard summary={rotorHead.forward_summary} title="Helicopter (rotor head)" />
+        : card('Helicopter (rotor head)', [], 'Compute the rotor head in System · Rotor head for the power with the tail rotor, the gear and the forward-flight envelope.'))}
       <Notes notes={notes} />
     </>} />;
 }

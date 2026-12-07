@@ -366,3 +366,270 @@ def analyse(rotor, head, mass_kg, layout='single', inertia_kg_m2=None, density_k
                          'tandem_separation_m': (h['tandem'].get('separation_m') or 1.7 * R) if layout == 'tandem' else None,
                          'tail_radius_m': tail['radius_m'] if tail else None, 'tail_arm_m': tail['arm_m'] if tail else None},
             'notes': notes}
+
+
+# ==================================================================== forward flight
+# Steady level flight of a helicopter-type vehicle, closed form for a quick design level (W. Johnson, Rotorcraft
+# Aeromechanics, Cambridge 2013, ch. 5–6; J. G. Leishman, Principles of Helicopter Aerodynamics, 2nd ed., Cambridge 2006,
+# ch. 2, 4 and 5; G. D. Padfield, Helicopter Flight Dynamics, 2nd ed., Blackwell 2007, ch. 3).
+#
+#   force balance        T = √(W² + D²) shared by the main rotors, the tip-path plane tilted forward by α = atan(D / W),
+#                        D = ½ ρ V² f (fuselage drag area f); the rotor's in-plane H-force is left out of the balance (its
+#                        work is in the profile power below)
+#   inflow (Glauert)     λ = μ tan α + C_T / (2 √(μ² + λ²)),  μ = V cos α / ΩR,  solved by Newton's method
+#   controls             uniform inflow, rigid blade, no reverse flow, the blade as an equivalent rectangular blade with
+#                        a linear twist θ_tw (least-squares fit of the twist, weighted towards the tip). With the centre of
+#                        gravity on the shaft and no fuselage moment the shaft stays normal to the tip-path plane (no
+#                        1/rev flapping relative to the shaft, so the hub spring carries no moment), which gives
+#                        (Johnson ch. 5)
+#                          θ₁s = −(8/3) μ (θ₀ + ¾ θ_tw − ¾ λ) / (1 + 3/2 μ²)       longitudinal cyclic (forward is θ₁s < 0)
+#                          θ₁c = (4/3) μ β₀ / (1 + ½ μ²)                            lateral cyclic against the coning
+#                          C_T / σa = ½ [θ₀ (⅓ + ½ μ²) + ¼ θ_tw (1 + μ²) + ½ μ θ₁s − ½ λ]
+#                          β₀ = (γ / ν_β²) [⅛ θ₀ (1 + μ²) + θ_tw (1/10 + μ²/12) + ⅙ μ θ₁s − ⅙ λ]
+#                        The collective is the hover collective of ``analyse`` (the real chord and twist) plus the change
+#                        the closed form gives from hover to μ; the coning likewise. Flapping with the cyclic held at the
+#                        hover value (the blow-back the trim cyclic cancels, Glauert):
+#                        a₁ = (8/3) μ (θ₀ + ¾ θ_tw − ¾ λ) / (1 − ½ μ²), b₁ = (4/3) μ β₀ / (1 + ½ μ²); for ν_β > 1 the
+#                        hover flapping response of ``analyse`` corrects them (gain × sin ψ_lag, phase ψ_lag − 90°).
+#   power (energy method, Leishman ch. 5)
+#                        P = κ k_int T v_i + P₀ (1 + K μ²) + D V per rotor, κ = 1.15, P₀ the hover profile power of the
+#                        real blade; K = 4.65 (Leishman ch. 5, after Bennett, with the radial flow along the blade;
+#                        without it the integration gives 1 + 3 μ²); k_int the coaxial (1.2808) or tandem-overlap factor
+#                        of the hover, kept at all speeds
+#   tail rotor           thrust = main-rotor torque / tail arm, its own Glauert inflow (edgewise, no tilt) and profile power
+#   retreating blade     tip angle of attack at ψ = 270°: θ₀ + θ_tw − θ₁s − λ / (1 − μ); reverse-flow circle of diameter
+#                        μR (μ²/4 of the disk); advancing tip Mach number (ΩR + V)/a
+PROFILE_K = 4.65
+STALL_ANGLE_DEG = 12.0   # static stall near 12° for a NACA 0012-type rotor section at low Mach (Leishman ch. 7)
+ADVANCING_MACH = 0.9
+MU_SWEEP = 0.5
+SPEED_OF_SOUND = 340.3
+
+
+def _glauert(ct, mu, tilt, start):
+    """Inflow ratio λ = μ tan α + C_T / (2 √(μ² + λ²)) by Newton's method (Leishman ch. 2)."""
+    lam = max(start, 1e-4)
+    for _ in range(60):
+        s = math.hypot(mu, lam)
+        step = (lam - mu * math.tan(tilt) - ct / (2 * s)) / (1 + ct * lam / (2 * s**3))
+        lam -= step
+        if abs(step) < 1e-12:
+            break
+    return lam
+
+
+def _closed_form(ct, sigma, a, mu, lam, ttw):
+    """Root collective θ₀, longitudinal cyclic θ₁s and the coning moment of the equivalent rectangular blade in trim."""
+    k = (8 / 3) * mu / (1 + 1.5 * mu**2)                     # θ₁s = −k (θ₀ + ¾ θ_tw − ¾ λ)
+    t0 = (ct / (sigma * a) - ttw * (1 / 8 + mu**2 / 8 - 3 * mu * k / 16) + lam / 4 - 3 * mu * k * lam / 16) \
+        / (1 / 6 + mu**2 / 4 - mu * k / 4)
+    t1s = -k * (t0 + 0.75 * ttw - 0.75 * lam)
+    moment = t0 * (1 + mu**2) / 8 + ttw * (0.1 + mu**2 / 12) + mu * t1s / 6 - lam / 6
+    return t0, t1s, moment
+
+
+def trim_forward(rotor, head, mass_kg, layout='single', drag_area_m2=0.0, density=1.225, speeds=None, base=None):
+    """Steady level-flight trim and shaft power at each speed (closed form, see above); hover is always included.
+    `base`: the ``analyse`` result of the same rotor, reused when given."""
+    f = float(drag_area_m2 or 0.0)
+    if not 0 <= f <= 1e3:
+        raise HelicopterError('The drag area must be in 0–1000 m²')
+    speeds = sorted({0.0, *[float(s) for s in (speeds or [])]})
+    if any(s < 0 or s > 150 for s in speeds):
+        raise HelicopterError('Speeds must be in 0–150 m/s')
+    base = base or analyse(rotor, head, mass_kg, layout, None, density)
+    h = settings(head)
+    v = base['values']
+    stations = sorted(rotor['stations'], key=lambda s: s['radius_m'])
+    R, N = float(rotor['radius_m']), int(rotor['blades'])
+    r = np.array([s['radius_m'] for s in stations], float)
+    c = np.array([s['chord_m'] for s in stations], float)
+    twist = np.radians([s['twist_deg'] for s in stations])
+    rho = float(density)
+    a, cd0 = float(h['lift_slope_per_rad']), float(h['profile_drag'])
+    omega = v['rotor_rpm'] * math.pi / 30
+    tip = omega * R
+    A = math.pi * R**2
+    sigma = v['solidity']
+    rotors = 2 if layout in ('coaxial', 'tandem') else 1
+    interference = 1.0
+    if layout == 'coaxial':
+        interference = COAXIAL_INTERFERENCE
+    elif layout == 'tandem':
+        interference = math.sqrt(2 * A / (2 * A - _lens(R, float(h['tandem'].get('separation_m') or 1.7 * R))))
+    x = r / R
+    ttw = float(np.polyfit(x, twist, 1, w=x)[0])                 # linear twist per unit radius, weighted to the tip
+    profile0 = 0.5 * rho * N * omega**3 * cd0 * float(np.trapezoid(c * r**3, r))
+    teeter = h['hub_type'] == 'teetering'
+    gamma_nu2 = v['lock_number'] / max(v['flap_frequency_per_rev'], 1e-3) ** 2
+    lag = math.radians(v['flap_phase_lag_deg'])
+    correction = math.sin(lag) * complex(math.cos(lag - math.pi / 2), math.sin(lag - math.pi / 2))
+    weight = mass_kg * G
+    hover_ct = weight / rotors / (rho * A * tip**2)
+    t0_h, _, m0_h = _closed_form(hover_ct, sigma, a, 0.0, math.sqrt(hover_ct / 2), ttw)
+    theta75_h = math.radians(v['collective_hover_deg'])
+    tail = base.get('tail')
+    if tail:
+        Rt, arm = tail['radius_m'], tail['arm_m']
+        Nt = int(_num(h['tail'], 'blades', 2, 8, 'Tail rotor blades', 2))
+        ctail = _num(h['tail'], 'chord_m', 0.001, Rt, 'Tail rotor chord', float(np.interp(0.75 * R, r, c)) * Rt / R * 1.3)
+        omega_t = tail['rpm'] * math.pi / 30
+        rt = np.linspace(0.2 * Rt, Rt, 9)
+        tail_profile0 = 0.5 * rho * Nt * omega_t**3 * cd0 * ctail * float(np.trapezoid(rt**3, rt))
+        At = math.pi * Rt**2
+    cmin, cmax = float(h['collective_min_deg']), float(h['collective_max_deg'])
+    cyclic_max = float(h['cyclic_max_deg'])
+
+    rows = []
+    lam = math.sqrt(hover_ct / 2)
+    for V in speeds:
+        drag = 0.5 * rho * V**2 * f
+        tilt = math.atan2(drag, weight)
+        thrust = math.hypot(weight, drag) / rotors
+        ct = thrust / (rho * A * tip**2)
+        mu = V * math.cos(tilt) / tip
+        lam = _glauert(ct, mu, tilt, lam)
+        lam_i = lam - mu * math.tan(tilt)
+        t0, t1s, moment = _closed_form(ct, sigma, a, mu, lam, ttw)
+        theta75 = theta75_h + (t0 - t0_h)
+        coning = math.radians(v['coning_deg']) + (0.0 if teeter else gamma_nu2 * (moment - m0_h))
+        t1c = (4 / 3) * mu * coning / (1 + 0.5 * mu**2)
+        # flapping relative to the shaft with the cyclic held at hover: the blow-back the trim cyclic cancels
+        a1 = (8 / 3) * mu * (t0 + 0.75 * ttw - 0.75 * lam) / (1 - 0.5 * mu**2)
+        b1 = (4 / 3) * mu * coning / (1 + 0.5 * mu**2)
+        free = complex(-a1, -b1) * correction                       # β₁c + i β₁s
+        induced = KAPPA * interference * thrust * lam_i * tip
+        profile = profile0 * (1 + PROFILE_K * mu**2)
+        parasite = drag * V / rotors
+        main = induced + profile + parasite
+        row = {'speed_m_s': V, 'mu': mu, 'tilt_deg': math.degrees(tilt), 'thrust_per_rotor_n': thrust, 'thrust_coefficient': ct,
+               'inflow_ratio': lam, 'induced_velocity_m_s': lam_i * tip,
+               'collective_deg': math.degrees(theta75), 'cyclic_long_deg': -math.degrees(t1s), 'cyclic_lat_deg': math.degrees(t1c),
+               'coning_deg': math.degrees(coning), 'a1_deg': -math.degrees(free.real), 'b1_deg': -math.degrees(free.imag),
+               'induced_power_w': induced * rotors, 'profile_power_w': profile * rotors, 'parasite_power_w': parasite * rotors,
+               'main_rotor_torque_nm': main / omega, 'tail_power_w': 0.0, 'tail_thrust_n': 0.0}
+        if tail:
+            tt = main / omega / arm
+            mu_t = V / (omega_t * Rt)
+            ct_t = tt / (rho * At * (omega_t * Rt)**2)
+            lam_t = _glauert(ct_t, mu_t, 0.0, math.sqrt(ct_t / 2))
+            row['tail_thrust_n'] = tt
+            row['tail_power_w'] = KAPPA * tt * lam_t * omega_t * Rt + tail_profile0 * (1 + PROFILE_K * mu_t**2)
+        row['power_w'] = main * rotors + row['tail_power_w']
+        row['tail_share_pct'] = row['tail_power_w'] / row['power_w'] * 100
+        # retreating tip at ψ = 270° (no 1/rev flapping relative to the shaft), reverse-flow region, advancing tip
+        row['retreating_tip_aoa_deg'] = math.degrees(theta75 + 0.25 * ttw - t1s - lam / max(1 - mu, 1e-3))
+        row['reverse_flow_pct'] = mu**2 / 4 * 100
+        row['advancing_tip_mach'] = (tip + V) / SPEED_OF_SOUND
+        limits = []
+        if h['control'] != 'fixed' and not cmin <= row['collective_deg'] <= cmax:
+            limits.append('collective')
+        if h['control'] == 'collective_cyclic' and math.hypot(row['cyclic_long_deg'], row['cyclic_lat_deg']) > cyclic_max:
+            limits.append('cyclic')
+        row['limits'] = limits
+        rows.append(row)
+    return {'rows': rows, 'twist_per_radius_deg': math.degrees(ttw), 'interference': interference, 'rotors': rotors,
+            'tip_speed_m_s': tip}
+
+
+def drive(vehicle, rotor_rpm, head=None):
+    """Electric drive of a helicopter-type vehicle: one motor per main rotor (the tail rotor geared to the main one)
+    through a reduction gear, with the drone's motor and battery records (``nova.physics.drone``). With no gear ratio
+    given, the motor turns at 85 % of its no-load speed on the pack's nominal voltage (headroom for the governor)."""
+    drv = (head or {}).get('drive') or {}
+    motor, battery = vehicle['motor'], vehicle['battery']
+    ratio = drv.get('gear_ratio')
+    estimated = ratio is None
+    if estimated:
+        ratio = 0.85 * motor['kv_rpm_per_v'] * battery['open_circuit_v'] / rotor_rpm
+    ratio = _num({'g': ratio}, 'g', 0.05, 1000.0, 'Gear ratio')
+    efficiency = _num(drv, 'gear_efficiency', 0.5, 1.0, 'Gear efficiency', 0.95)
+    return {'gear_ratio': ratio, 'gear_efficiency': efficiency, 'motors': max(len(vehicle['rotors']), 1),
+            'motor_rpm': rotor_rpm * ratio, 'ratio_estimated': estimated}
+
+
+def electric(rows, vehicle, drv):
+    """Electrical power, battery current, throttle, endurance and range of each trimmed row (in place); a row the motor
+    or the battery cannot supply gets the 'power' limit."""
+    from . import drone
+    motor = vehicle['motor']
+    omega = drv['motor_rpm'] * math.pi / 30
+    for row in rows:
+        shaft = row['power_w'] / drv['gear_efficiency'] / drv['motors']
+        state = drone.motor_state(motor, drv['motor_rpm'], shaft / omega)
+        electrical = drv['motors'] * state['electrical_power_w'] / vehicle['esc_efficiency'] + vehicle['avionics_power_w']
+        try:
+            battery = drone.battery_state(vehicle['battery'], electrical)
+            minutes = float(drone.endurance_minutes(vehicle['battery'], electrical))
+            throttle = state['voltage_v'] / battery['voltage_v']
+        except drone.DroneError:
+            battery, minutes, throttle = None, 0.0, math.inf
+        row.update(electrical_power_w=electrical, motor_current_a=state['current_a'], motor_efficiency=state['motor_efficiency'],
+                   battery_current_a=battery['current_a'] if battery else None, throttle=throttle if battery else None,
+                   endurance_min=minutes, range_km=row['speed_m_s'] * minutes * 60 / 1000)
+        if throttle > 1.0 or state['current_a'] > motor['max_current_a']:
+            row['limits'] = row['limits'] + ['power']
+    return rows
+
+
+def forward_performance(rotor, head, mass_kg, layout, vehicle, density=1.225, speeds=None, base=None):
+    """Trim, power and battery performance at the given speeds, and a fine sweep from hover to μ = 0.5 for the envelope:
+    minimum power, best endurance and best range speeds, the top speed within the collective, cyclic and power limits."""
+    base = base or analyse(rotor, head, mass_kg, layout, None, density)
+    drag = vehicle.get('drag_area_m2', 0.0)
+    tip = base['values']['tip_speed_m_s']
+    top = max(MU_SWEEP * tip, *(speeds or [0.0]))
+    sweep = trim_forward(rotor, head, mass_kg, layout, drag, density, np.linspace(0.0, top, 61).tolist(), base)
+    rows = trim_forward(rotor, head, mass_kg, layout, drag, density, speeds, base)['rows']
+    drv = drive(vehicle, base['values']['rotor_rpm'], head)
+    curve = electric(sweep['rows'], vehicle, drv)
+    electric(rows, vehicle, drv)
+    hover = curve[0]
+    notes = []
+    blocked = next((x for x in curve if x['limits']), None)
+    if blocked is None:
+        top_speed = curve[-1]['speed_m_s']
+        notes.append(f'No collective, cyclic or power limit up to μ = {MU_SWEEP:g} ({top_speed:.3g} m/s), the end of the sweep')
+    elif blocked is hover:
+        top_speed = None
+        notes.append(f'Hover is outside the {" and ".join(hover["limits"])} limit: no trimmed level flight')
+    else:
+        top_speed = curve[curve.index(blocked) - 1]['speed_m_s']
+        notes.append(f'Top speed {top_speed:.3g} m/s: above it the {" and ".join(blocked["limits"])} limit is reached')
+    reach = [x for x in curve if top_speed is not None and x['speed_m_s'] <= top_speed]
+    min_power = min(reach or curve, key=lambda x: x['power_w'])
+    best_end = max(reach, key=lambda x: x['endurance_min'], default=None)
+    best_range = max((x for x in reach if x['speed_m_s'] > 0), key=lambda x: x['range_km'], default=None)
+    stall = next((x for x in curve if x['retreating_tip_aoa_deg'] > STALL_ANGLE_DEG), None)
+    mach = next((x for x in curve if x['advancing_tip_mach'] > ADVANCING_MACH), None)
+    if stall and top_speed is not None and stall['speed_m_s'] <= top_speed:
+        notes.append(f'Retreating blade: the tip angle of attack passes {STALL_ANGLE_DEG:g}° near {stall["speed_m_s"]:.3g} m/s '
+                     f'(μ {stall["mu"]:.2f}), stall of the retreating blade likely (uniform-inflow estimate)')
+    if mach and top_speed is not None and mach['speed_m_s'] <= top_speed:
+        notes.append(f'Advancing tip Mach number above {ADVANCING_MACH:g} from {mach["speed_m_s"]:.3g} m/s: the drag rise is not modelled')
+    if top_speed is not None and top_speed / tip > 0.35:
+        notes.append(f'Top speed at μ {top_speed / tip:.2f}: the uniform-inflow closed form loses accuracy beyond μ ≈ 0.35 '
+                     f'(reverse flow over {(top_speed / tip)**2 / 4 * 100:.1f} % of the disk)')
+    if drv['ratio_estimated']:
+        notes.append(f'Gear ratio {drv["gear_ratio"]:.3g}:1 chosen for the motor at 85 % of its no-load speed ({drv["motor_rpm"]:.0f} rpm): '
+                     'give the real one in Drivetrain')
+    if layout == 'coaxial':
+        notes.append(f'Coaxial pair: induced power ×{COAXIAL_INTERFERENCE} at every speed (the hover value); at speed the wakes '
+                     'separate and the real penalty is smaller')
+    elif layout == 'tandem':
+        notes.append(f'Tandem: induced power ×{sweep["interference"]:.3f} from the disk overlap at every speed; the rear rotor in the '
+                     'front rotor\'s downwash in forward flight is not modelled')
+    summary = {
+        'hover_shaft_power_w': hover['power_w'], 'hover_electrical_power_w': hover['electrical_power_w'],
+        'hover_tail_power_w': hover['tail_power_w'], 'hover_endurance_min': hover['endurance_min'], 'hover_throttle': hover['throttle'],
+        'min_power_speed_m_s': min_power['speed_m_s'], 'min_power_w': min_power['power_w'],
+        'best_endurance_speed_m_s': best_end['speed_m_s'] if best_end else None,
+        'best_endurance_min': best_end['endurance_min'] if best_end else None,
+        'best_range_speed_m_s': best_range['speed_m_s'] if best_range else None,
+        'best_range_km': best_range['range_km'] if best_range else None,
+        'max_speed_m_s': top_speed, 'max_speed_limit': blocked['limits'] if blocked else [],
+        'retreating_stall_speed_m_s': stall['speed_m_s'] if stall else None,
+        'gear_ratio': drv['gear_ratio'], 'gear_efficiency': drv['gear_efficiency'], 'motor_rpm': drv['motor_rpm'],
+        'twist_per_radius_deg': sweep['twist_per_radius_deg'], 'profile_factor': PROFILE_K, 'drag_area_m2': drag,
+    }
+    return {'rows': rows, 'curve': curve, 'summary': summary, 'notes': notes}

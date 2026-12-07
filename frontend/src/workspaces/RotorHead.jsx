@@ -101,6 +101,12 @@ export function rotorHeadSections({ head, setHead, layout }) {
       <NumberInput label="Forward speed" unit="m/s" value={head.forward_speed_m_s} onChange={(x) => set('forward_speed_m_s', x ?? 0)} />
       <p className="m-0 text-xs text-nv-muted">The forward speed sets the flapping shown over one revolution.</p>
     </> },
+    { id: 'drivetrain', label: 'Drivetrain', tone: 'ok',
+      summary: `${head.drive?.gear_ratio == null ? 'gear ratio from the motor' : `${formatValue(head.drive.gear_ratio, 3)}:1`} · ${formatValue((head.drive?.gear_efficiency ?? 0.95) * 100, 3)} %`, content: <>
+      <NumberInput label="Gear ratio motor : rotor" unit="" value={head.drive?.gear_ratio} onChange={(x) => group('drive', 'gear_ratio', x)} placeholder="85 % of no-load speed" />
+      <NumberInput label="Gear efficiency" unit="%" scale={0.01} value={head.drive?.gear_efficiency ?? 0.95} onChange={(x) => group('drive', 'gear_efficiency', x ?? 0.95)} />
+      <p className="m-0 text-xs text-nv-muted">One motor per main rotor (the tail rotor geared to the main one), the motor and battery of the Power section.</p>
+    </> },
   ];
 }
 
@@ -149,9 +155,61 @@ function KeyValues({ title, rows, note, warn }) {
   </div>;
 }
 
+// The electric side of the helicopter (also shown in the Power section): hover with the tail rotor, the drive, the envelope.
+export function ForwardCard({ summary: s, title = 'Electric drive and envelope' }) {
+  return <KeyValues title={title} rows={[
+    ['hover, electrical', `${formatValue(s.hover_electrical_power_w, 3)} W`],
+    s.hover_tail_power_w > 0 && ['of which tail rotor (shaft)', `${formatValue(s.hover_tail_power_w, 3)} W`],
+    s.hover_throttle != null && ['hover throttle', `${formatValue(s.hover_throttle * 100, 3)} %`, s.hover_throttle > 0.85],
+    ['hover endurance', `${formatValue(s.hover_endurance_min, 3)} min`],
+    ['best range speed', s.best_range_speed_m_s == null ? '—' : `${formatValue(s.best_range_speed_m_s, 3)} m/s`],
+    ['gear ratio', `${formatValue(s.gear_ratio, 3)}:1 · motor ${formatValue(s.motor_rpm, 4)} rpm`],
+    s.retreating_stall_speed_m_s != null && ['retreating-blade stall from', `${formatValue(s.retreating_stall_speed_m_s, 3)} m/s`,
+      s.max_speed_m_s != null && s.retreating_stall_speed_m_s <= s.max_speed_m_s],
+  ]} note={`Momentum and blade element, uniform inflow; profile power × (1 + ${formatValue(s.profile_factor, 3)} μ²) (Leishman).`} />;
+}
+
+// Level flight against speed: trim (collective, cyclic), the power the rotors need and what the battery gives.
+// The curves stop at the top speed within the collective, cyclic and power limits.
+const TEAL = '#5FB0B7';
+const LIMITS = { collective: 'collective range', cyclic: 'cyclic range', power: 'motor or battery' };
+function ForwardFlight({ result }) {
+  const s = result.forward_summary;
+  const all = result.forward_curve || [];
+  if (!s || all.length < 2) return null;
+  const rows = s.max_speed_m_s == null ? all : all.filter((r) => r.speed_m_s <= s.max_speed_m_s + 1e-9);
+  if (rows.length < 2) return null;
+  const top = rows[rows.length - 1].speed_m_s;
+  const axis = { xLabel: 'speed m/s', xDomain: [0, top], xTicks: [0, top / 2, top] };
+  const line = (id, label, color, key, extra = {}) => ({ id, label, color, points: rows.map((r) => ({ x: r.speed_m_s, y: r[key] })), ...extra });
+  const tail = rows.some((r) => r.tail_power_w > 0);
+  const limit = (s.max_speed_limit || []).map((k) => LIMITS[k] || k).join(' and ');
+  return <section aria-label="Forward flight" className="flex flex-col gap-4">
+    <dl className="m-0 grid grid-cols-2 gap-4 rounded-lg border border-nv-line p-4 lg:grid-cols-4">
+      <Metric label="Best range" value={s.best_range_km == null ? '—' : formatValue(s.best_range_km, 3)} unit="km"
+        sub={s.best_range_speed_m_s == null ? '' : `at ${formatValue(s.best_range_speed_m_s, 3)} m/s`} />
+      <Metric label="Best endurance" value={s.best_endurance_min == null ? '—' : formatValue(s.best_endurance_min, 3)} unit="min"
+        sub={s.best_endurance_speed_m_s == null ? '' : `at ${formatValue(s.best_endurance_speed_m_s, 3)} m/s · hover ${formatValue(s.hover_endurance_min, 3)} min`} />
+      <Metric label="Minimum power" value={formatValue(s.min_power_w, 3)} unit="W" sub={`at ${formatValue(s.min_power_speed_m_s, 3)} m/s · hover ${formatValue(s.hover_shaft_power_w, 3)} W`} />
+      <Metric label="Top speed" value={s.max_speed_m_s == null ? '—' : formatValue(s.max_speed_m_s, 3)} unit="m/s" sub={limit ? `${limit} limit` : 'no limit in the sweep'} />
+    </dl>
+    <div className="grid grid-cols-1 gap-5 2xl:grid-cols-2">
+      <LineChart title="Power required (shaft)" unit="W" {...axis} legend
+        series={[line('total', 'total', ORANGE, 'power_w'), line('induced', 'induced', CYAN, 'induced_power_w'),
+          line('profile', 'profile', VIOLET, 'profile_power_w'), line('parasite', 'parasite', GREY, 'parasite_power_w', { dashed: true }),
+          ...(tail ? [line('tail', 'tail rotor', TEAL, 'tail_power_w', { dashed: true })] : [])]} />
+      <LineChart title="Controls in trim" unit="°" {...axis} legend
+        series={[line('collective', 'collective θ₇₅', ORANGE, 'collective_deg'), line('long', 'longitudinal cyclic (forward)', CYAN, 'cyclic_long_deg'),
+          line('lat', 'lateral cyclic', VIOLET, 'cyclic_lat_deg', { dashed: true })]} />
+      <LineChart title="Endurance" unit="min" {...axis} series={[line('endurance', 'endurance', ORANGE, 'endurance_min')]} />
+      <LineChart title="Range" unit="km" {...axis} series={[line('range', 'range', CYAN, 'range_km')]} />
+    </div>
+  </section>;
+}
+
 export function RotorHeadCentre({ result, busy, onRun }) {
   if (!result) return <ReadyCard title="Ready to compute the rotor head" estimate="Under a second" runLabel="Compute rotor head" onRun={onRun} busy={busy}
-    detail="Hover trim, blade flapping, hub moment and control power, swashplate mixing, anti-torque, flybar and the ground-resonance check, from the blade of the Propeller section." />;
+    detail="Hover and forward-flight trim, power, endurance and range, blade flapping, hub moment and control power, swashplate mixing, anti-torque, flybar and the ground-resonance check, from the blade of the Propeller section." />;
   const v = result.values;
   const flapping = result.flapping || [];
   const series = [
@@ -171,6 +229,7 @@ export function RotorHeadCentre({ result, busy, onRun }) {
       <span className="text-xs text-nv-muted">Schematic, not to scale: it follows the hub type and the hinge offset</span>
       <HubSchematic geometry={result.geometry} values={v} />
     </section>
+    <ForwardFlight result={result} />
     <LineChart title="Blade flapping over one revolution" unit="°" xLabel="azimuth °" xDomain={[0, 360]} xTicks={[0, 90, 180, 270, 360]} legend series={series} />
     {gr.length > 0 && <LineChart title="Ground resonance" unit="Hz" xLabel="rotor speed rpm" legend
       series={[{ id: 'lag', label: 'regressing lag mode', color: ORANGE, points: gr.map((g) => ({ x: g.rpm, y: g.regressing_lag_hz })) },
@@ -205,6 +264,7 @@ export function RotorHeadSide({ result }) {
     ]} note="Rigid blade on an equivalent hinge (Padfield; Johnson): the aeroelastic run is MBDyn." />
     {result.tail && <KeyValues title="Tail rotor" rows={[['thrust', `${formatValue(result.tail.thrust_n, 3)} N`], ['pitch', deg(result.tail.pitch_deg)],
       ['speed', `${formatValue(result.tail.rpm, 4)} rpm (×${formatValue(result.tail.gear_ratio, 3)})`], ['power', `${formatValue(result.tail.power_w, 3)} W · ${formatValue(result.tail.power_share_pct, 3)} %`]]} />}
+    {result.forward_summary && <ForwardCard summary={result.forward_summary} />}
     {result.flybar && <KeyValues title="Flybar" rows={[['time constant', `${formatValue(result.flybar.time_constant_s * 1000, 3)} ms`],
       ['added rate damping', `${formatValue(result.flybar.rate_damping_nms, 3)} N·m·s`],
       result.flybar.damping_ratio_to_rotor != null && ['against the rotor alone', `×${formatValue(result.flybar.damping_ratio_to_rotor, 3)}`]]} />}
