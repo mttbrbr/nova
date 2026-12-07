@@ -56,7 +56,7 @@ def test_hover_deck_structure_and_numbers(tmp_path):
     closed = helicopter.analyse(reference_rotor(), HEAD, MASS_KG)['values']
     # the control-data counts match the cards
     assert control_count(deck, 'structural nodes') == len(re.findall(r'^\tstructural: ', deck, re.M)) == 1 + 1 + 4 * 3
-    assert control_count(deck, 'joints') == len(re.findall(r'^\tjoint: ', deck, re.M)) == 2 + 4 * 3
+    assert control_count(deck, 'joints') == len(re.findall(r'^\tjoint: ', deck, re.M)) == 2 + 4 * 4  # flap, lag, pitch, flap stops
     assert control_count(deck, 'rigid bodies') == len(re.findall(r'^\tbody: ', deck, re.M)) == 4
     assert control_count(deck, 'aerodynamic elements') == len(re.findall(r'^\taerodynamic body: ', deck, re.M)) == 4 * 4
     assert 'induced velocity: 1, rotor, 1, 1000, induced velocity, uniform' in deck
@@ -110,7 +110,7 @@ def test_layouts_hubs_and_options(tmp_path):
     mbdyn_case.write(tmp_path / 'h', reference_rotor(), {**HEAD, 'hub_type': 'hingeless', 'flap_spring_nm_per_rad': 2e5, 'lag_spring_nm_per_rad': 5e5,
                                                    'lag_damper_nms_per_rad': 4e4, 'delta3_deg': 30}, MASS_KG, case='cyclic', cyclic_deg=(1.0, 0.0))
     deck = (tmp_path / 'h' / 'rotor.mbd').read_text()
-    assert 'joint: 1111, deformable hinge' in deck and 'diag, 0., 0., 200000, diag, 0., 0., 0;' in deck
+    assert 'joint: 1111, deformable hinge' in deck and 'nlsf viscoelastic, diag, 0., 0., 200000, null, null, "flap_stops"' in deck
     assert 'diag, 0., 0., 500000, diag, 0., 0., 40000;' in deck
     assert f'element, 1101, joint, string, "rz", linear, 0., {-math.tan(math.radians(30)):.10g}' in deck
     # ground resonance: the body on springs and the push
@@ -287,6 +287,21 @@ def test_runner_compares_with_the_closed_form(integration_db):
         mbdyn_rotor.run(FIXTURE_ROTOR, FIXTURE_HEAD, 5.0, 'single', 1.225, {'case': 'cyclic', 'cyclic_deg': [0, 0]})
 
 
+def test_flap_stops_in_the_deck(tmp_path):
+    head = {**HEAD, 'flap_stop_down_deg': -2.0, 'flap_stop_up_deg': 18.0, 'precone_deg': 1.0}
+    info = mbdyn_case.write(tmp_path, reference_rotor(), head, MASS_KG, 'single', case='cyclic', cyclic_deg=(0.0, 8.0))
+    deck = (tmp_path / 'rotor.mbd').read_text()
+    points = [float(x) for x in re.search(r'scalar function: "flap_stops", multilinear, ([^;]+);', deck)[1].split(',')]
+    # zero between the stops (measured from the precone), stiff outside
+    assert points[2] == pytest.approx(math.radians(-3.0)) and points[4] == pytest.approx(math.radians(17.0))
+    assert points[3] == 0 and points[5] == 0 and points[1] < 0 < points[7]
+    assert deck.count('"flap_stops", diag') == 4 and info['main']['labels']['flap_stops_deg'] == pytest.approx([-2.0, 18.0])
+    # no stops without aerodynamics (natural frequencies) nor on a teetering rotor
+    assert 'flap_stops' not in (tmp_path / 'rotor_vacuum.mbd').read_text()
+    teeter = mbdyn_case.write(tmp_path / 't', reference_rotor(2), {**HEAD, 'hub_type': 'teetering', 'precone_deg': 2.5}, 3000)
+    assert 'flap_stops' not in (tmp_path / 't' / 'rotor.mbd').read_text() and 'flap_stops_deg' not in teeter['main']['labels']
+
+
 def test_trim_steps():
     # a rotor whose thrust is linear in the collective: the blade-element slope lands on the target in one step,
     # a slope off by half needs the secant steps
@@ -320,6 +335,11 @@ def test_runner_trims_the_collective(integration_db):
     assert out['comparison'][0]['key'] == 'collective_deg' and out['notes'][0].startswith('Trimmed in')
     if not trim['converged']:
         assert 'NOT within' in out['notes'][0]
+    # single rotor: the tail rotor balancing the MBDyn torque, with the closed-form tail model
+    tail = out['tail']
+    assert tail['thrust_n'] == pytest.approx(out['mbdyn']['torque_nm'] / helicopter.analyse(FIXTURE_ROTOR, FIXTURE_HEAD, 5.0)['tail']['arm_m'])
+    keys = [r['key'] for r in out['comparison']]
+    assert 'tail_thrust_n' in keys and 'total_power_w' in keys and any(n.startswith('Tail rotor:') for n in out['notes'])
 
 
 def test_block_and_drone_action(integration_db):
@@ -374,6 +394,18 @@ def test_real_mbdyn_trim_with_pitch_flap_coupling(integration_db):
     rows = {r['key']: r for r in out['comparison']}
     assert abs(rows['collective_deg']['difference_pct']) < 5 and abs(rows['coning_deg']['difference_pct']) < 8
     assert abs(rows['flap_frequency_per_rev']['difference_pct']) < 1
+
+
+@pytest.mark.skipif(not os.environ.get('NOVA_MBDYN'), reason='set NOVA_MBDYN to the mbdyn executable to run MBDyn')
+def test_real_mbdyn_flap_stops_hold_the_blade(integration_db):
+    # 8° of cyclic flaps the reference blade to ≈ −4.9°: a stop at −2° holds it within about a degree and is reported
+    configure(Path(os.environ['NOVA_MBDYN']))
+    options = {'case': 'cyclic', 'cyclic_deg': [0.0, 8.0], 'revolutions': 6, 'trim': False}
+    free = mbdyn_rotor.run(reference_rotor(), {**HEAD, 'flap_stop_down_deg': -30.0}, MASS_KG, 'single', 1.225, options)
+    held = mbdyn_rotor.run(reference_rotor(), {**HEAD, 'flap_stop_down_deg': -2.0}, MASS_KG, 'single', 1.225, options)
+    assert free['mbdyn']['flap_min_deg'] < -4 and not free['flap_stops']['down']
+    assert -3.0 < held['mbdyn']['flap_min_deg'] < -2.0 and held['flap_stops']['down']
+    assert held['notes'][0].startswith('Blades on the flap stops')
 
 
 @pytest.mark.skipif(not os.environ.get('NOVA_MBDYN'), reason='set NOVA_MBDYN to the mbdyn executable to run MBDyn')

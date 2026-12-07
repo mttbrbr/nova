@@ -302,8 +302,19 @@ In forward flight the closed-form reference is its own trim at the same speed
 compared with the closed form without aerodynamic stiffening, because the run
 that measures them has no aerodynamics.
 
-Not modelled: elastic blades, tail rotor and flap stops, interaction between the
-rotors of a coaxial or tandem pair.
+Flap stops: the flap hinge carries a dead-band spring (`nlsf viscoelastic` law
+with a multilinear scalar function), zero between the stops and
+100 I_β Ω² outside them. On the reference rotor with 8° of cyclic a blade that
+flaps to −4.9° free is held at −2.6° by a stop at −2°; the result says which
+stop is reached and by how much. Teetering rotors have no stops in the case.
+
+Tail rotor (single rotor): in the MBDyn case the hub turns at constant speed on a
+fixed body, so a tail rotor would not change the rotor response. Its thrust and
+power are computed from the MBDyn torque with the closed-form tail model
+(`helicopter.tail_for_torque`) and added to the power balance.
+
+Not modelled: elastic blades, interaction between the rotors of a coaxial or
+tandem pair.
 
 ### Local installation used for qualification
 

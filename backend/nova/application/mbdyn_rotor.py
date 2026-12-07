@@ -189,8 +189,22 @@ def run(blade, head, mass_kg, layout, density, raw_options, *, cancelled=None):
         notes.insert(0, f'Not trimmed: MBDyn flies the closed-form collective {values["collective_hover_deg"]:.3g}°')
     if layout in ('coaxial', 'tandem'):
         notes.append('Each rotor of the pair has its own momentum inflow in MBDyn: the interference between the rotors is not modelled')
-    if layout == 'single':
-        notes.append('The tail rotor is not in the MBDyn case: the hub turns at constant speed')
+    tail = None
+    if layout == 'single' and not diverged:
+        tail = helicopter.tail_for_torque(blade, head, closed, result['torque_nm'], density)
+        ref = forward or closed['tail']
+        ref_thrust = ref['tail_thrust_n'] if forward else ref['thrust_n']
+        ref_power = ref['tail_power_w'] if forward else ref['power_w']
+        tail.update(closed_form_thrust_n=ref_thrust, closed_form_power_w=ref_power, total_power_w=result['power_w'] + tail['power_w'])
+        notes.append(f'Tail rotor: {tail["thrust_n"]:.3g} N and {tail["power_w"]:.3g} W to balance the MBDyn torque (closed-form tail model; '
+                     'in MBDyn the hub turns at constant speed on a fixed body, so the tail rotor does not change the rotor response)')
+    stops = result.get('flap_stops')
+    if stops and (stops['down'] or stops['up']):
+        side = ' and '.join(f'{past:.2g}° past the {name} stop ({deg:g}°)' for name, past, deg, hit in
+                            (('down', stops['past_down_deg'], stops['stops_deg'][0], stops['down']),
+                             ('up', stops['past_up_deg'], stops['stops_deg'][1], stops['up'])) if hit)
+        notes.insert(0, f'Blades on the flap stops: {side}; the stop is a stiff spring ({mbdyn_case.STOP_STIFFNESS:g} I_β Ω²), the '
+                        'contact loads the hub')
     if result.get('lag_mean_deg') is not None and o['case'] != 'ground_resonance' and not head.get('lag_damper_nms_per_rad'):
         notes.append('No lag damper: the lag oscillation started by the run is hardly damped, the mean lag angle is approximate')
     gr = result.get('ground_resonance')
@@ -205,6 +219,14 @@ def run(blade, head, mass_kg, layout, density, raw_options, *, cancelled=None):
             notes.append(f'Ground resonance: the body–lag motion {"decays" if gr["stable"] else "GROWS"} at '
                          f'{abs(gr["growth_rate_1_s"]):.3g} 1/s after the push (rotor at {values["rotor_rpm"]:.0f} rpm)')
     comparison_rows = [row for row in comparison(result, values, o['case'], omega, forward) if not diverged or 'frequency' in row['key']]
+    if tail:
+        comparison_rows += [
+            {'key': 'tail_thrust_n', 'label': 'Tail rotor thrust (from the torque)', 'unit': 'N', 'mbdyn': tail['thrust_n'],
+             'closed_form': tail['closed_form_thrust_n'], 'difference_pct': _pct(tail['thrust_n'], tail['closed_form_thrust_n'])},
+            {'key': 'total_power_w', 'label': 'Power, main and tail rotor', 'unit': 'W', 'mbdyn': tail['total_power_w'],
+             'closed_form': (forward['main_rotor_torque_nm'] * omega if forward else values['main_rotor_torque_nm'] * omega) + tail['closed_form_power_w'],
+             'difference_pct': None}]
+        comparison_rows[-1]['difference_pct'] = _pct(comparison_rows[-1]['mbdyn'], comparison_rows[-1]['closed_form'])
     if trim:
         comparison_rows.insert(0, {'key': 'collective_deg', 'label': 'Collective in trim θ₇₅', 'unit': '°', 'mbdyn': trim['collective_deg'],
                                    'closed_form': reference_collective,
@@ -212,7 +234,7 @@ def run(blade, head, mass_kg, layout, density, raw_options, *, cancelled=None):
     if forward:
         notes.append(f'Forward flight: the closed form is its trim at {forward["speed_m_s"]:.3g} m/s (μ {forward["mu"]:.3f}), rotor alone, '
                      'cyclic held at zero as in the MBDyn run')
-    return {'case': o['case'], 'options': o, 'mbdyn': result, 'trim': trim, 'closed_form': {k: values.get(k) for k in info['closed_form']},
+    return {'case': o['case'], 'options': o, 'mbdyn': result, 'trim': trim, 'tail': tail, 'flap_stops': stops, 'closed_form': {k: values.get(k) for k in info['closed_form']},
             'comparison': comparison_rows,
             'ground_resonance': gr, 'diverged': diverged, 'program': program, 'working_directory': directory,
             'notes': notes}

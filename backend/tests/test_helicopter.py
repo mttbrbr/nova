@@ -154,3 +154,14 @@ def test_drone_rotor_head_forward_performance():
     geared = drone.rotor_head({**config, 'rotor_head': {**config['rotor_head'], 'drive': {'gear_ratio': 0.5, 'gear_efficiency': 0.9}}})
     assert geared['forward_summary']['gear_ratio'] == pytest.approx(0.5)
     assert geared['forward'][0]['electrical_power_w'] != pytest.approx(rows[0]['electrical_power_w'])
+
+
+def test_tail_rotor_for_a_given_torque():
+    head = {'rpm': RPM, 'blade_mass_kg': BLADE_KG}
+    closed = helicopter.analyse(reference_rotor(), head, MASS_KG)
+    same = helicopter.tail_for_torque(reference_rotor(), head, closed, closed['values']['main_rotor_torque_nm'])
+    assert same['thrust_n'] == pytest.approx(closed['tail']['thrust_n']) and same['power_w'] == pytest.approx(closed['tail']['power_w'])
+    less = helicopter.tail_for_torque(reference_rotor(), head, closed, 0.9 * closed['values']['main_rotor_torque_nm'])
+    assert less['thrust_n'] == pytest.approx(0.9 * closed['tail']['thrust_n']) and less['power_w'] < same['power_w']
+    coax = helicopter.analyse(reference_rotor(), head, MASS_KG, 'coaxial')
+    assert helicopter.tail_for_torque(reference_rotor(), head, coax, 1e4) is None

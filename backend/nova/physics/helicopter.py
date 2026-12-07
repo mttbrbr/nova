@@ -431,6 +431,28 @@ def _closed_form(ct, sigma, a, mu, lam, ttw):
     return t0, t1s, moment
 
 
+def tail_for_torque(rotor, head, closed, torque_nm, density=1.225):
+    """Tail rotor of a single-rotor helicopter balancing a given main-rotor torque (e.g. measured by MBDyn): thrust Q / arm,
+    power and pitch from the same blade-element–momentum hover model and settings as ``analyse`` (`closed`, its result)."""
+    tail = closed.get('tail')
+    if not tail:
+        return None
+    h = settings(head)
+    stations = sorted(rotor['stations'], key=lambda s: s['radius_m'])
+    R = float(rotor['radius_m'])
+    r = np.array([s['radius_m'] for s in stations], float)
+    c = np.array([s['chord_m'] for s in stations], float)
+    Rt, arm = tail['radius_m'], tail['arm_m']
+    Nt = int(_num(h['tail'], 'blades', 2, 8, 'Tail rotor blades', 2))
+    ctail = _num(h['tail'], 'chord_m', 0.001, Rt, 'Tail rotor chord', float(np.interp(0.75 * R, r, c)) * Rt / R * 1.3)
+    omega_t = tail['rpm'] * math.pi / 30
+    rt = np.linspace(0.2 * Rt, Rt, 9)
+    thrust = abs(float(torque_nm)) / arm
+    hover = _rotor_hover(Rt, Nt, rt, np.full_like(rt, ctail), np.zeros_like(rt), density, h['lift_slope_per_rad'], h['profile_drag'],
+                         omega_t, thrust)
+    return {'thrust_n': thrust, 'power_w': hover['power_w'], 'pitch_deg': math.degrees(hover['collective_rad'])}
+
+
 def trim_forward(rotor, head, mass_kg, layout='single', drag_area_m2=0.0, density=1.225, speeds=None, base=None):
     """Steady level-flight trim and shaft power at each speed (closed form, see above); hover is always included.
     `base`: the ``analyse`` result of the same rotor, reused when given."""

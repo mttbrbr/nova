@@ -18,6 +18,8 @@ Model (syntax from the MBDyn input manual, ``manual/input``, and the ``tests/aer
 - blade aerodynamics: MBDyn ``aerodynamic body`` elements (strip theory with the chord and twist of the blade stations,
   piecewise linear, Gauss points along the span), airfoil from a C81 table written from the same linear polar as the
   closed form (c_l = a α up to stall, c_d = c_d0, c_m = 0; flat plate past stall; Mach independent);
+- flap stops: a dead-band spring on the flap hinge (``nlsf viscoelastic`` law, multilinear scalar function), zero between
+  the stops and stiff outside them (not on a teetering rotor, nor in the run without aerodynamics);
 - inflow: MBDyn's rotor ``induced velocity`` element, uniform momentum inflow (or Glauert, or Pitt–Peters dynamic inflow);
   no tip loss, no interference between the rotors of a coaxial or tandem pair (each rotor has its own inflow).
 
@@ -166,7 +168,21 @@ def _model(rotor, head, mass_kg, layout, density, closed):
             'teeter': teeter, 'hinges': hinges, 'lag': lag, 'inner': inner, 'mb': values['blade_mass_kg'],
             'precone': math.radians(geometry['precone_deg']), 'collective': math.radians(values['collective_hover_deg']),
             'delta3': math.radians(float(h.get('delta3_deg') or 0.0)), 'rotors': _rotors(layout, geometry, R),
-            'mass': float(mass_kg), 'density': float(density), 'layout': layout}
+            'mass': float(mass_kg), 'density': float(density), 'layout': layout,
+            'stops': None if teeter else (math.radians(float(h['flap_stop_down_deg'])), math.radians(float(h['flap_stop_up_deg'])))}
+
+
+# Flap stops: a dead-band spring on the flap hinge, zero between the stops, STOP_STIFFNESS × I_β Ω² outside them (a
+# contact at ≈ 10/rev, 7 steps a cycle at 72 steps a revolution: on the reference rotor with 8° of cyclic the blade that
+# would flap 2.9° past a stop goes 0.6° past it)
+STOP_STIFFNESS = 100.0
+
+
+def stop_function(m):
+    """Multilinear moment (N·m) of the flap stops against the hinge angle measured from the precone (rad)."""
+    lo, hi = (x - m['precone'] for x in m['stops'])
+    k = STOP_STIFFNESS * m['mb'] * (m['R'] - m['inner'])**2 / 3 * m['omega']**2
+    return [(lo - 1.0, -k), (lo, 0.0), (hi, 0.0), (hi + 1.0, k)]
 
 
 # Residuals are forces: the tolerances follow the largest load of the rotor, the blade centrifugal force or the thrust
@@ -278,10 +294,13 @@ def _deck(m, *, case, aero, revolutions, steps, cyclic, inflow, gauss, labels, f
                 joint(f'\tjoint: {label}, revolute hinge,\n\t\t{parent}, position, reference, global, {_v(point)}, '
                       f'orientation, reference, global, {hinge_frame},\n\t\t{label}, position, reference, global, {_v(point)}, '
                       f'orientation, reference, global, {hinge_frame};')
-                if spring > 0 or damper > 0:
+                stopped = kind == 'flap' and m['stops'] is not None and aero is not None
+                if spring > 0 or damper > 0 or stopped:
+                    law = (f'nlsf viscoelastic, diag, 0., 0., {_f(spring)}, null, null, "flap_stops", '
+                           f'diag, 0., 0., {_f(damper)}, null, null, null' if stopped else
+                           f'linear viscoelastic generic, diag, 0., 0., {_f(spring)}, diag, 0., 0., {_f(damper)}')
                     joint(f'\tjoint: {label + 10}, deformable hinge,\n\t\t{parent}, orientation, reference, global, {hinge_frame},\n'
-                          f'\t\t{label}, orientation, reference, global, {hinge_frame},\n'
-                          f'\t\tlinear viscoelastic generic, diag, 0., 0., {_f(spring)}, diag, 0., 0., {_f(damper)};')
+                          f'\t\t{label}, orientation, reference, global, {hinge_frame},\n\t\t{law};')
                 blade[kind] = label
                 parent = label
             # the blade node at the pitch bearing (outboard of the hinges), pitched by θ(0)
@@ -362,6 +381,11 @@ def _deck(m, *, case, aero, revolutions, steps, cyclic, inflow, gauss, labels, f
         air = ['\tc81 data: 1, "nova_polar.c81", free format;',
                f'\tair properties: {_f(m["density"])}, {_f(SOUND_SPEED)}, 1., 0., 0., const, {_f(forward_speed)};']
     tolerance = RESIDUAL_TOLERANCE * scale
+    stops = []
+    if aero is not None and m['stops'] is not None and any(kind == 'flap' for kind, *_ in m['hinges']):
+        points = ', '.join(f'{_f(x)}, {_f(y)}' for x, y in stop_function(m))
+        stops = [f'\tscalar function: "flap_stops", multilinear, {points};']
+        labels['flap_stops_deg'] = [math.degrees(x) for x in m['stops']]
     text = [f'# Nova rotor head, {case}{" (no aerodynamics: natural frequencies)" if aero is None else ""}',
             f'# rotor speed {_f(omega)} rad/s, {revolutions} revolutions of {steps} steps',
             'begin: data;', '\tproblem: initial value;', 'end: data;', '',
@@ -372,7 +396,7 @@ def _deck(m, *, case, aero, revolutions, steps, cyclic, inflow, gauss, labels, f
             '\tlinear solver: naive, colamd, mt, 1, pivot factor, 1e-6;', '\tthreads: disable;', 'end: initial value;', '',
             'begin: control data;', *control, 'end: control data;', '',
             'begin: nodes;', *nodes, 'end: nodes;', '',
-            'begin: elements;', *air, *joints, *bodies, *forces, *rotors_lines, *aero_lines, 'end: elements;', '']
+            'begin: elements;', *air, *stops, *joints, *bodies, *forces, *rotors_lines, *aero_lines, 'end: elements;', '']
     return '\n'.join(text), {'time_step_s': dt, 'final_time_s': final, 'period_s': period, 'steps_per_revolution': steps,
                              'revolutions': revolutions}
 
@@ -556,7 +580,13 @@ def results_from_texts(texts, info):
                        'coning_deg': float(b0), 'flap_1c_deg': float(b1c), 'flap_1s_deg': float(b1s),
                        'flap_max_deg': float(np.max(flaps)), 'flap_min_deg': float(np.min(flaps)),
                        'lag_mean_deg': float(np.mean(lags)) if lags else None, 'inflow_m_s': float(np.mean(force[-window:, 6]))})
-    out = {**rotors[0], 'rotors': rotors, 'time_s': float(times[-1]), 'samples': window,
+    stops = main['labels'].get('flap_stops_deg')
+    contact = None
+    if stops:
+        low, high = min(r['flap_min_deg'] for r in rotors), max(r['flap_max_deg'] for r in rotors)
+        contact = {'stops_deg': stops, 'down': low < stops[0] - 0.05, 'up': high > stops[1] + 0.05,
+                   'past_down_deg': max(stops[0] - low, 0.0), 'past_up_deg': max(high - stops[1], 0.0)}
+    out = {**rotors[0], 'rotors': rotors, 'time_s': float(times[-1]), 'samples': window, 'flap_stops': contact,
            'thrust_total_n': float(sum(r['thrust_n'] for r in rotors)), 'power_total_w': float(sum(r['power_w'] for r in rotors))}
     cyclic = info.get('cyclic_deg') or [0.0, 0.0]
     theta = complex(math.radians(cyclic[0]), math.radians(cyclic[1]))
