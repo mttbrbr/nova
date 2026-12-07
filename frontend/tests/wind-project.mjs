@@ -65,12 +65,13 @@ try {
   await edc.check();
   await page.getByRole('columnheader', { name: /^Yaw error max/ }).waitFor({ timeout: 120000 });
   await page.getByRole('table', { name: 'Results by reference wind' }).getByRole('button', { name: /^EDC / }).click();
-  await page.getByText('Wind direction and nacelle yaw', { exact: true }).waitFor();
+  await page.getByText(/^Wind direction and nacelle yaw/).first().waitFor();
   await page.getByText('normal to the rotor', { exact: true }).first().waitFor();
   await shot('wind-dynamics-yaw');
   await edc.uncheck();
   await page.getByRole('columnheader', { name: /^Yaw error max/ }).waitFor({ state: 'detached', timeout: 120000 });
   // LQR, its gain schedule and the matrices entry by entry
+  await page.getByRole('button', { name: /^Controller/ }).first().click();
   await page.getByRole('button', { name: 'LQR', exact: true }).click();
   await page.getByRole('table', { name: 'LQR gain schedule' }).waitFor({ timeout: 120000 });
   await page.getByRole('button', { name: /^Advanced · Q, R and K/ }).click();
