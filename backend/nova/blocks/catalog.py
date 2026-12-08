@@ -317,10 +317,12 @@ BLOCKS = {
         description='Aeroelastic check of a helicopter rotor head (single rotor, coaxial, tandem) with MBDyn configured in Settings → '
                     'Integrations: rigid blades on flap and lag hinges with springs and damper, swashplate pitch, blade aerodynamics and '
                     'rotor inflow. Hover, cyclic step, forward flight or ground resonance (hub on the landing-gear springs); thrust, '
-                    'torque, coning, flapping, natural frequencies and the ground-resonance growth rate next to the closed form.',
+                    'torque, coning, flapping, natural frequencies and the ground-resonance growth rate next to the closed form. '
+                    'wake = dust runs the hover case with the DUST free wake instead (vortex particles, rotor–rotor interaction of '
+                    'coaxial and tandem pairs; DUST configured in Settings → Integrations).',
         inputs=[port('vehicle', 'vehicle'), port('spec', 'rotor_spec')], outputs=[port('table', 'table'), port('values', 'record')],
         defaults={'integration_id': '', 'case': 'hover', 'revolutions': None, 'steps_per_revolution': 72, 'cyclic_deg': [0.0, 2.0],
-                  'inflow': 'uniform', 'segments': 4, 'gauss_points': 5, 'timeout_seconds': 1800.0, 'head': {}}),
+                  'inflow': 'uniform', 'segments': 4, 'gauss_points': 5, 'timeout_seconds': 1800.0, 'head': {}, 'wake': 'momentum'}),
     'design_checks': dict(
         family='specific', category='Constraints', label='Design checks',
         description='Domain limits: Betz, rating, tip speed/Mach, thrust, Keller, Burrill, cavitation, ripple.',

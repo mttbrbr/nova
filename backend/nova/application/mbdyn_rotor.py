@@ -18,7 +18,8 @@ from nova.physics import helicopter, mbdyn_case
 
 OPTIONS = {'case': 'hover', 'revolutions': None, 'steps_per_revolution': 72, 'cyclic_deg': [0.0, 2.0], 'inflow': 'uniform',
            'segments': 4, 'gauss_points': 5, 'timeout_seconds': 1800.0, 'integration_id': '',
-           'trim': True, 'trim_tolerance_pct': 1.0, 'trim_runs': 5}
+           'trim': True, 'trim_tolerance_pct': 1.0, 'trim_runs': 5, 'wake': 'momentum'}
+WAKES = ('momentum', 'dust')   # rotor inflow: MBDyn's momentum element, or the DUST free wake (``dust_rotor``)
 TRIMMED = ('hover', 'cyclic', 'forward')
 CASE_LABELS = {'hover': 'Hover', 'cyclic': 'Cyclic step', 'forward': 'Forward flight', 'ground_resonance': 'Ground resonance'}
 
@@ -53,6 +54,10 @@ def options(raw):
     if isinstance(runs, bool) or not isinstance(runs, int) or not 2 <= runs <= 10:
         raise MBDynRunError('trim_runs must be 2–10')
     o['trim'] = bool(o.get('trim'))
+    if o.get('wake') not in WAKES:
+        raise MBDynRunError(f'wake must be one of {", ".join(WAKES)}')
+    if o['wake'] == 'dust' and o['case'] != 'hover':
+        raise MBDynRunError('The DUST free wake runs the hover case')
     return o
 
 
@@ -156,6 +161,12 @@ def run(blade, head, mass_kg, layout, density, raw_options, *, cancelled=None):
     from nova.adapters.registry import get
     from nova.application.external import configuration
     o = options(raw_options)
+    if o['wake'] == 'dust':
+        from nova.application import dust_rotor
+        try:
+            return dust_rotor.run(blade, head, mass_kg, layout, density, raw_options, cancelled=cancelled)
+        except dust_rotor.DustRunError as exc:
+            raise MBDynRunError(str(exc)) from exc
     record = integration(o.get('integration_id') or None)
     try:
         closed = helicopter.analyse(blade, head, mass_kg, layout, None, density)

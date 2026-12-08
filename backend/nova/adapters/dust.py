@@ -28,10 +28,18 @@ def _case(case):
     names = {p.name for p in files}
     if not {'dust_pre.in', 'dust.in', 'dust_post.in'} <= names or any(not NAME.match(n) for n in names):
         raise AdapterError('A DUST case needs dust_pre.in, dust.in and dust_post.in (plain file names)')
-    output = case.get('loads_file', '')
-    if not re.fullmatch(r'Postpro/[A-Za-z0-9_.-]+\.dat', output):
-        raise AdapterError('loads_file must be a .dat file in Postpro/')
+    outputs = _loads_files(case)
+    if not outputs or any(not re.fullmatch(r'Postpro/[A-Za-z0-9_.-]+\.dat', name) for name in outputs):
+        raise AdapterError('loads_file (or every one of loads_files) must be a .dat file in Postpro/')
     return root, files
+
+
+def _loads_files(case):
+    """The integral-loads files the post-processor writes: `loads_files` (one per rotor of a pair), else `loads_file`."""
+    many = case.get('loads_files')
+    if many is not None:
+        return list(many) if isinstance(many, (list, tuple)) and all(isinstance(n, str) for n in many) else []
+    return [case.get('loads_file', '')]
 
 
 def _executables(configuration):
@@ -71,10 +79,11 @@ class DustAdapter(ExternalAdapter):
         timeout = case.get('timeout_seconds', 3600.0)
         environment = {'OMP_NUM_THREADS': '2'}
         stages = tuple(ProcessSpec(paths[name], (f'{name}.in',), timeout, environment) for name in STAGES)
-        return PreparedCase(stages, tuple(p.name for p in files), (case['loads_file'],))
+        return PreparedCase(stages, tuple(p.name for p in files), tuple(_loads_files(case)))
 
     def collect(self, directory, prepared):
-        return {'loads_text': safe_artifact(directory, prepared.expected_outputs[0]).read_text(errors='replace')}
+        texts = {name: safe_artifact(directory, name).read_text(errors='replace') for name in prepared.expected_outputs}
+        return {'loads_text': texts[prepared.expected_outputs[0]], 'loads_texts': texts}
 
     def normalize(self, output):
         return output
