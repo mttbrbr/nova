@@ -490,7 +490,7 @@ closed-form collective, which carries no interference in its inflow.
 
 Not modelled: forward flight, cyclic, flapping and lag (the blades are rigid at
 the closed-form coning), fuselage, compressibility and stall delay beyond the
-C81 table, the DUST–MBDyn coupling (see below).
+C81 table. Elastic blades fly the DUST–MBDyn coupling (see below).
 
 ### Local installation used for qualification
 
@@ -576,41 +576,185 @@ executables, error reporting). Real runs, skipped by default:
 tests/test_dust_rotorcraft.py` (short runs of the small rotor, some minutes each on 2
 cores).
 
-### DUST–MBDyn coupling (preCICE)
+### DUST–MBDyn coupling (preCICE): elastic blades in the free wake
 
-The documented route (DUST's `utils/adapter` and its `coupled_examples`) runs DUST and MBDyn side
-by side: MBDyn's `external structural` force sends the node motion through a
-socket to a Python adapter (`mbc_py`), which exchanges it with DUST through
-preCICE (serial implicit coupling, Aitken acceleration) and returns DUST's
-loads to MBDyn. It is built and runs locally, but it is not part of NOVA yet:
-the free-wake level above flies rigid blades, and an elastic rotor through the
-coupling (the MBDyn rotor model with an external force, the coupling-node files
-of DUST, the hub motion) is the next step.
+With **Blade structure → Elastic** the DUST free-wake option of the aeroelastic
+check runs DUST and MBDyn together (`wake: dust` in the `mbdyn_rotor` block, the
+same options as the rigid free wake plus `mbdyn_steps_per_revolution`, default
+72, and `coupled_integration_id`). It needs the **DUST–MBDyn coupled**
+integration (`backend/nova/adapters/dust_mbdyn.py`, adapter id `dust_mbdyn`):
+a launcher that runs a command with DUST and `dust_pre` built with preCICE,
+MBDyn with its Python socket interface (`mbc_py`) and preCICE's Python bindings
+on the path. Locally that is
+`~/.local/share/nova-external/dust/0.8.2-b/dust-mbdyn-coupled.sh`. Rigid blades
+keep the DUST-only run above.
 
-Installed for it:
+Model (`backend/nova/physics/dust_mbdyn.py`, runner
+`backend/nova/application/dust_mbdyn_rotor.py`), hover, single rotor, coaxial
+and tandem pairs:
+
+- MBDyn flies the rotor head of the MBDyn check with elastic blades (hinges,
+  springs, lag damper, pitch bearing, `beam3` blades; `mbdyn_case.write(coupled=True)`)
+  without its own aerodynamics. An `external structural` force on every beam
+  node (11 per blade) sends the node motion through a socket and takes the
+  loads back.
+- DUST flies every blade as a lifting-line component of its own, coupled by
+  radial-basis interpolation to the beam nodes of its blade (`coupled = T`,
+  `coupling_type = rbf`). The sections, polar, wake, time step and particles are
+  those of the rigid free-wake case. The blade file and its
+  `coupling_node_orientation` are written so that DUST rebuilds the MBDyn blade
+  from the node positions and rotations (checked at the first step against
+  DUST's own output: azimuth, pitch, trailing edge behind).
+- A driver written into the case (`nova_coupled.py`, run with `python3` inside
+  the coupled installation) runs `dust_pre`, starts DUST, MBDyn and the preCICE
+  participant of MBDyn, and watches them. It ends the run on a DUST `ERROR`
+  line, a solver stopping early or a stop request. The participant sums DUST's
+  loads about each hub at every DUST step (`nova_loads.dat`), the source of
+  thrust and torque. Coning, tip deflection and twist come from MBDyn's blade
+  motion over the last revolution, the frequencies from the run without
+  aerodynamics.
+- Time stepping: serial-explicit coupling. MBDyn takes 72 steps a revolution,
+  a whole number of substeps per DUST step: its elastic blade diverges within
+  a few steps at DUST's 24–36, with or without DUST. MBDyn's socket is
+  `coupling, loose` (loads read once per step, motion sent after the step).
+  DUST 0.8.2 writes its loads after its preCICE exchange, so they reach MBDyn
+  one window after the motion they belong to. To make up for this, the driver:
+  - sends DUST the motion of the next step: each rotor is turned rigidly by
+    Ω Δt about its hub, and the motion relative to the hub carries on at its
+    rate;
+  - turns DUST's loads with the rotor over MBDyn's substeps.
+
+  Without this, the first elastic flap mode of the small test blade (5.5/rev,
+  24 DUST steps a revolution) grew by about 18 % every half revolution. With
+  it, at 36 DUST steps a revolution, it decays.
+- MBDyn sends rotation vectors with the angle in [0, π]. Near half a turn,
+  neighbouring nodes of one blade fall on either side of the branch, so the
+  driver moves each node onto the branch of the blade's first node before DUST
+  interpolates them.
+
+Tried and dropped:
+
+- Implicit coupling (`coupling, tight`, Aitken or IQN-ILS on the loads, one
+  MBDyn step per window). At 24 steps a revolution MBDyn's Newton iterations
+  diverged after 4–5 steps, as MBDyn alone does at that step. An implicit
+  window cannot take MBDyn back over substeps.
+- Rotation vectors in the convergence measure. They flip near half a turn.
+
+Not modelled:
+
+- forward flight and trim (the closed-form collective, as the rigid free wake);
+- the isolated-rotor run of a pair (the interference factor comes from the rigid
+  free-wake run);
+- teetering hubs (no elastic blades there);
+- MBDyn's hub reactions as loads. They carry the blade inertia of the lag
+  transient, so thrust and torque are the DUST loads summed about the hub.
+
+Stopping a run sends SIGTERM to the launcher: the driver is the container's
+first process and stops DUST and MBDyn.
+
+Local installation (on top of the DUST and MBDyn builds above):
 
 - MBDyn at the commit of the standard build (`develop`,
-  `5373a64fa0e76f4832f31476031bd2f245066ed2`, GPL-2.1) built again with the
+  `5373a64fa0e76f4832f31476031bd2f245066ed2`, GPL-2.1), built again with the
   Python interface (`--enable-python`, SWIG) in `nova-dust:local`:
-  `~/.local/share/nova-external/mbdyn/develop-5373a64-python/` (`build.sh`,
-  logs in `qualification/`, `install/libexec/mbpy/mbc_py.py`); the standard
-  build `develop-5373a64` is untouched.
-- DUST `install-precice/` (above) with the adapter in `install-precice/adapter/`,
-  preCICE 2.5.1 (LGPL-3, <https://precice.org>) and pyprecice 2.5.0.4 (LGPL-3)
-  in the image.
-- `~/.local/share/nova-external/dust/0.8.2-b/dust-mbdyn-coupled.sh`, which
-  runs a command (the examples' `python3 main.py`) in the image with both
-  installs mounted, on cores 0 and 1.
+  `~/.local/share/nova-external/mbdyn/develop-5373a64-python/` (`build.sh`, logs
+  in `qualification/`, `install/libexec/mbpy/mbc_py.py`). The standard build
+  `develop-5373a64` is untouched.
+- DUST `install-precice/` with the adapter of `utils/adapter` in
+  `install-precice/adapter/`, preCICE 2.5.1 (LGPL-3, <https://precice.org>) and
+  pyprecice 2.5.0.4 (LGPL-3) in the image.
+- `~/.local/share/nova-external/dust/0.8.2-b/dust-mbdyn-coupled.sh` runs a
+  command in the image with both installs mounted, on cores 0 and 1 (two OpenMP
+  threads). It is the executable of **Integrations → DUST–MBDyn coupled**.
 
-Check: the DUST example `examples/coupled_examples/goland_wing` (Goland wing,
-6.1 m span, MBDyn beam model, DUST vortex-lattice wing), shortened to 0.1 s
-(100 steps of 1 ms), runs coupled in 517 s: three implicit coupling iterations
-per window, MBDyn converged at every step, the tip node moving up to 4.4 mm out
-of plane, the wing lift (180 m/s) growing from 0.60 to 1.13 kN as the wake
-develops; `dust_post` reads the coupled solution as usual (logs, loads and
-settings in `~/.local/share/nova-external/dust/0.8.2-b/qualification/goland-coupled/`). With equal end times
-MBDyn ends first and the adapter reports `got ABORT from peer` after DUST's 99th
-window, so MBDyn's final time is set one step past DUST's: DUST then completes
-all 100 windows and MBDyn stops on the closed socket (`ExtSocketHandler:
-recv()=0`, exit code 255, expected at the end of a coupled run).
+Check of the installation: the DUST example
+`examples/coupled_examples/goland_wing`, shortened to 0.1 s (100 steps of
+1 ms), runs coupled in 517 s:
 
+- Goland wing, 6.1 m span: MBDyn beam model, DUST vortex-lattice wing;
+- three implicit coupling iterations per window, MBDyn converged at every step;
+- the tip node moves up to 4.4 mm out of plane;
+- the wing lift at 180 m/s grows from 0.60 to 1.13 kN as the wake develops.
+
+Logs are in `~/.local/share/nova-external/dust/0.8.2-b/qualification/goland-coupled/`.
+MBDyn's final time is one step past DUST's. DUST then completes every window,
+and MBDyn stops on the closed socket: exit code 255, or 2 "interrupted",
+expected at the end of a coupled run.
+
+#### Verification
+
+Reference rotor of the tests (`backend/tests/reference_rotor.py`, 4 blades,
+R 8.18 m, 257.8 rpm, 7464 kg), hover at sea level, closed-form collective
+8.88°, 8 revolutions of 36 DUST steps (72 MBDyn steps), loads averaged over the
+last two revolutions, blade motion over the last one, on 2 cores.
+
+The columns are:
+
+- **DUST rigid**: the free-wake run above, with the rigid blades at the
+  closed-form coning 3.55°.
+- **Coupled, stiff**: flap EI, lag EI and torsion GJ at 100 times the estimated
+  section.
+- **Coupled, estimated**: the estimated section, flap EI 5.18e5 N·m², lag EI
+  1.90e7 N·m², GJ 7.21e5 N·m².
+- **MBDyn, momentum**: the same elastic rotor head with MBDyn's own aerodynamics
+  and uniform momentum inflow, 8 revolutions of 72 steps.
+
+| Quantity | DUST rigid | Coupled, stiff | Stiff vs rigid | Coupled, estimated | MBDyn, momentum | Estimated: coupled vs momentum |
+|---|---|---|---|---|---|---|
+| Thrust | 67 631 N | 68 341 N | +1.0 % | 68 003 N | 73 934 N | −8.0 % |
+| Torque | 45 954 N·m | 46 858 N·m | +2.0 % | 46 578 N·m | 44 717 N·m | +4.2 % |
+| Coning (tip path) | 3.552° (imposed) | 3.544° | −0.2 % | 3.556° | 3.612° | −0.06° |
+| Flap-hinge angle | (rigid) | 3.547° | | 3.382° | 3.726° | −0.34° |
+| Induced-power factor κ | 1.196 | 1.209 | +1.0 % | 1.208 | | |
+| Tip flap deflection (from the hinge chord, mean / range) | | +0.7 mm / 0.65 – 0.70 mm | | **+24.7 mm / 15.9 – 33.0 mm** | **−14.0 mm / −16.6 – −10.9 mm** | opposite sign |
+| Tip lag deflection, tip twist | | 0.1 mm, −0.0004° | | 4.0 mm, −0.037° | −1.7 mm, −0.038° | |
+| Thrust ripple (standard deviation) | 78 N | 2002 N | | 1957 N | | |
+| Run time | 676 s | 722 s | | 713 s | 15 s | |
+
+Stiff against rigid: the coupled run reproduces the rigid free wake within
+2 % (thrust +1.0 %, torque +2.0 %, coning −0.2 %), the check of the coupling
+itself. Part of the difference is the rigid blade's slightly longer span: its
+regions take the coned span d / cos β, while the coupled blade sits on MBDyn's
+nodes. Part is the flap transient: the thrust ripple of about 3 % comes from
+the blades still flapping slowly on their hinges after the start, since the
+free wake is not trimmed.
+
+Estimated section: the coupled run gives the free-wake thrust (8 % below
+MBDyn's momentum inflow at the same collective, as the rigid DUST run is 7.6 %
+below the closed form). The blade bends tip-up by 24.7 mm (0.30 % R) about the
+straight hinge-to-tip line, with the hinge 0.34° lower. With momentum inflow it
+bends tip-down by 14 mm, with the hinge higher. The free wake loads the blade
+further outboard than uniform inflow, and the coupled blade carries that load
+in bending instead of on the hinge. The tip-path coning is the same within
+0.06°. The tip flap oscillation settles: peak to peak 102 mm in the first half
+revolution, 47 mm after one, 15 mm from the fourth revolution on, with no
+growth. MBDyn's frequencies without aerodynamics are flap 3.22/rev, lag
+12.13/rev and torsion 16.95/rev, against Southwell's 3.25, 12.24 and 17.05.
+
+Small rotor of the tests (R 0.7 m, 3 blades, 1350 rpm, estimated section, flap
+5.47/rev, 6 revolutions of 36 / 72 steps, closed-form collective 5.08° for
+10 kg, 5 kg a rotor):
+
+- coaxial pair (spacing 0.2 R): upper / lower 39.94 / 15.85 N and 2.67 / 1.97 N·m,
+  tip flap 0.15 / 0.37 mm (609 s);
+- tandem pair (separation 1.7 R, rear rotor 0.2 R higher): front / rear 41.87 / 41.57 N and 2.69 / 2.70 N·m, κ of the pair 1.246, tip flap 0.03 / 0.09 mm (637 s).
+
+The fixture run (single rotor, 5 kg, 4 revolutions): 47.48 N (closed form
+49.0 N), 2.78 N·m, coning 0.851° (MBDyn momentum inflow 0.86°). The tip flap
+oscillation decays from 1.7 mm to 0.55 mm peak to peak (74 s).
+
+Tests: `backend/tests/test_dust_mbdyn.py` covers:
+
+- the MBDyn deck with the external force;
+- the DUST blades on the MBDyn blades at the start, for every layout;
+- the preCICE configuration and the driver's rotation, prediction and load
+  turning;
+- the reader on the trimmed outputs of a real coupled run
+  (`backend/tests/fixtures/dust_mbdyn/`: the small rotor, 4 revolutions of 36
+  DUST / 72 MBDyn steps);
+- the adapter, runner and block with a stand-in launcher;
+- error reporting.
+
+Real runs are skipped by default:
+`NOVA_DUST_MBDYN=~/.local/share/nova-external/dust/0.8.2-b/dust-mbdyn-coupled.sh
+pytest tests/test_dust_mbdyn.py` (a few minutes each on 2 cores).
