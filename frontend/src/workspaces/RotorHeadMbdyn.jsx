@@ -6,7 +6,9 @@ import { Button, Metric, Notice, Segmented } from '../ui/controls.jsx';
 import { NumberInput } from './sectionKit.jsx';
 
 // The aeroelastic check of the rotor head with MBDyn (GPL 2.1, installed independently and run as an external program
-// from Settings → Integrations): hover, a cyclic step, forward flight or ground resonance, next to the closed form.
+// from Settings → Integrations): hover, a cyclic step, forward flight or ground resonance, next to the closed form. The
+// rotor wake is MBDyn's momentum inflow, or the DUST free wake (MIT, vortex particles) for the rotor–rotor interaction of
+// coaxial and tandem pairs in hover.
 
 const CASES = [['hover', 'Hover'], ['cyclic', 'Cyclic'], ['forward', 'Forward'], ['ground_resonance', 'Ground resonance']];
 const CASE_NOTES = {
@@ -15,6 +17,13 @@ const CASE_NOTES = {
   forward: 'The hover collective at the forward speed of the rotor head: longitudinal and lateral flapping.',
   ground_resonance: 'Hub on the landing-gear springs (body frequency and damping of the support), pushed once: does the body–lag motion decay?',
 };
+const WAKES = [['momentum', 'Momentum inflow'], ['dust', 'DUST free wake']];
+const WAKE_NOTES = {
+  momentum: 'MBDyn rotor inflow element: uniform momentum inflow, each rotor of a pair on its own.',
+  dust: 'DUST lifting-line blades with a vortex-particle wake, in hover: thrust, torque and the induced power of each rotor, with '
+    + 'the interference of a coaxial or tandem pair against one rotor alone. Rigid blades at the closed-form collective.',
+};
+const SOLVERS = { momentum: 'MBDyn', dust: 'DUST' };
 const ORANGE = '#FF8533';
 
 const fmt = (x, d = 4) => (x == null ? '—' : formatValue(x, d));
@@ -62,7 +71,7 @@ function ElasticBlade({ elastic, mbdyn }) {
 
 export default function RotorHeadMbdyn({ simulationId, body, onNavigate }) {
   const saved = body?.config?.rotor_head?.mbdyn || {};
-  const [options, setOptions] = useState({ case: 'hover', cyclic_deg: [0, 2], revolutions: null, ...saved });
+  const [options, setOptions] = useState({ case: 'hover', cyclic_deg: [0, 2], revolutions: null, wake: 'momentum', ...saved });
   const [integrations, setIntegrations] = useState(null);
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -70,7 +79,7 @@ export default function RotorHeadMbdyn({ simulationId, body, onNavigate }) {
 
   useEffect(() => {
     let live = true;
-    request('/v1/integrations').then((all) => { if (live) setIntegrations(all.filter((c) => c.adapter_id === 'mbdyn')); }).catch(() => { if (live) setIntegrations([]); });
+    request('/v1/integrations').then((all) => { if (live) setIntegrations(all.filter((c) => ['mbdyn', 'dust'].includes(c.adapter_id))); }).catch(() => { if (live) setIntegrations([]); });
     // the latest MBDyn run of this version is kept with the section runs
     if (simulationId) request(`/v2/simulations/${simulationId}/drone/runs`).then((runs) => { if (live && runs.rotor_head_mbdyn) setResult((r) => r || runs.rotor_head_mbdyn.result); }).catch(() => {});
     return () => { live = false; };
@@ -84,7 +93,11 @@ export default function RotorHeadMbdyn({ simulationId, body, onNavigate }) {
       setResult(await request(`/v2/simulations/${simulationId}/drone/rotor_head_mbdyn`, { ...body, config }));
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   };
-  const configured = integrations && integrations.length > 0;
+  const wake = options.wake || 'momentum';
+  const solver = SOLVERS[wake];
+  const program = wake === 'dust' ? 'dust' : 'mbdyn';
+  const configured = integrations && integrations.some((c) => c.adapter_id === program);
+  const resultSolver = result?.solver === 'dust' ? 'DUST' : 'MBDyn';
   const gr = result?.ground_resonance;
 
   return <section aria-label="Aeroelastic check · MBDyn" className="flex flex-col gap-3 rounded-lg border border-nv-line p-4">
@@ -93,29 +106,31 @@ export default function RotorHeadMbdyn({ simulationId, body, onNavigate }) {
       <span className="text-xs text-nv-muted">multibody time-domain run, external program (GPL 2.1)</span>
     </header>
     {integrations && !configured && <Notice tone="info" action={onNavigate && <Button onClick={() => onNavigate('settings')}>Open Settings</Button>}>
-      MBDyn is not configured: add the <code>mbdyn</code> executable in Settings → Integrations to run the aeroelastic check.</Notice>}
+      {solver} is not configured: add the <code>{program}</code> executable in Settings → Integrations to run {wake === 'dust' ? 'the free-wake check' : 'the aeroelastic check'}.</Notice>}
     <div className="flex flex-col gap-2">
-      <Segmented label="MBDyn case" value={options.case} options={CASES} onChange={(v) => set('case', v)} wrap />
+      <Segmented label="Rotor wake" value={wake} options={WAKES} onChange={(v) => setOptions((o) => ({ ...o, wake: v, case: v === 'dust' ? 'hover' : o.case }))} />
+      <p className="m-0 text-xs text-nv-muted">{WAKE_NOTES[wake]}</p>
+      <Segmented label="MBDyn case" value={options.case} options={CASES.map(([id, name]) => [id, name, wake === 'dust' && id !== 'hover', wake === 'dust' && id !== 'hover' ? 'The DUST free wake runs the hover case' : undefined])} onChange={(v) => set('case', v)} wrap />
       <p className="m-0 text-xs text-nv-muted">{CASE_NOTES[options.case]}</p>
       {options.case === 'cyclic' && <div className="grid gap-2 md:grid-cols-2">
         <NumberInput label="Cyclic θ₁c" unit="°" value={options.cyclic_deg?.[0] ?? 0} onChange={(v) => set('cyclic_deg', [v ?? 0, options.cyclic_deg?.[1] ?? 0])} />
         <NumberInput label="Cyclic θ₁s" unit="°" value={options.cyclic_deg?.[1] ?? 0} onChange={(v) => set('cyclic_deg', [options.cyclic_deg?.[0] ?? 0, v ?? 0])} />
       </div>}
-      <NumberInput label="Revolutions" unit="rev" value={options.revolutions} placeholder={options.case === 'ground_resonance' ? '30' : '8'}
+      <NumberInput label="Revolutions" unit="rev" value={options.revolutions} placeholder={wake === 'dust' ? '12' : options.case === 'ground_resonance' ? '30' : '8'}
         onChange={(v) => set('revolutions', v == null ? null : Math.round(v))} />
       <div className="flex items-center gap-3">
-        <Button variant="primary" disabled={busy || !configured || !simulationId} onClick={run}>{busy ? 'MBDyn running…' : 'Run MBDyn'}</Button>
-        {busy && <span role="status" className="text-xs text-nv-muted">From seconds to a few minutes, depending on the revolutions</span>}
+        <Button variant="primary" disabled={busy || !configured || !simulationId} onClick={run}>{busy ? `${solver} running…` : `Run ${solver}`}</Button>
+        {busy && <span role="status" className="text-xs text-nv-muted">{wake === 'dust' ? 'Several minutes per DUST run; a pair runs twice (the pair and one rotor alone)' : 'From seconds to a few minutes, depending on the revolutions'}</span>}
       </div>
     </div>
     {error && <Notice tone="err" role="alert">{error}</Notice>}
     {result && <>
       {result.comparison?.length > 0 && <table className="w-full border-collapse text-[12.5px]">
-        <caption className="pb-2 text-left text-[13px] font-medium text-nv-ink-strong">MBDyn against the closed form · {CASES.find(([id]) => id === result.case)?.[1]}</caption>
-        <thead><tr className="text-nv-muted">{['Quantity', 'MBDyn', 'Closed form', 'Difference'].map((x) => <th key={x} scope="col" className="py-1 text-right font-normal first:text-left">{x}</th>)}</tr></thead>
+        <caption className="pb-2 text-left text-[13px] font-medium text-nv-ink-strong">{resultSolver} against the closed form · {CASES.find(([id]) => id === result.case)?.[1]}{result.solver === 'dust' ? ' · free wake' : ''}</caption>
+        <thead><tr className="text-nv-muted">{['Quantity', resultSolver, 'Closed form', 'Difference'].map((x) => <th key={x} scope="col" className="py-1 text-right font-normal first:text-left">{x}</th>)}</tr></thead>
         <tbody>{result.comparison.map((row) => <tr key={row.key} className="border-t border-nv-line">
           <th scope="row" className="py-1.5 text-left font-normal">{row.label} <span className="text-nv-muted">{row.unit}</span></th>
-          <td className="py-1.5 text-right font-mono">{fmt(row.mbdyn)}</td><td className="py-1.5 text-right font-mono">{fmt(row.closed_form)}</td>
+          <td className="py-1.5 text-right font-mono">{fmt(row.value ?? row.mbdyn)}</td><td className="py-1.5 text-right font-mono">{fmt(row.closed_form)}</td>
           <td className={`py-1.5 text-right font-mono ${Math.abs(row.difference_pct ?? 0) > 10 ? 'text-nv-warn-ink' : ''}`}>{row.difference_pct == null ? '—' : `${formatValue(row.difference_pct, 2)} %`}</td></tr>)}</tbody>
       </table>}
       {result.elastic && <ElasticBlade elastic={result.elastic} mbdyn={result.mbdyn} />}
