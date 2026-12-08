@@ -7,7 +7,8 @@ LAYOUTS = {'single': 'single', 'coaxial': 'coaxial', 'tandem': 'tandem'}
 RUN_KEYS = ('case', 'revolutions', 'steps_per_revolution', 'cyclic_deg', 'inflow', 'segments', 'gauss_points', 'timeout_seconds',
             'integration_id', 'wake', 'average_revolutions', 'span_elements', 'wake_depth_radii', 'tandem_gap_radii',
             'isolated_reference', 'dust_integration_id', 'mbdyn_steps_per_revolution',
-            'coupled_integration_id')
+            'coupled_integration_id', 'wake_length_radii', 'trim', 'trim_tolerance_pct', 'trim_runs',
+            'trim_revolutions', 'flap_tolerance_deg', 'cyclic_mode', 'coaxial_trim')
 
 
 class RotorcraftBlockError(ValueError):

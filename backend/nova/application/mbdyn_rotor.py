@@ -56,8 +56,8 @@ def options(raw):
     o['trim'] = bool(o.get('trim'))
     if o.get('wake') not in WAKES:
         raise MBDynRunError(f'wake must be one of {", ".join(WAKES)}')
-    if o['wake'] == 'dust' and o['case'] != 'hover':
-        raise MBDynRunError('The DUST free wake runs the hover case')
+    if o['wake'] == 'dust' and o['case'] not in ('hover', 'forward'):
+        raise MBDynRunError('The DUST free wake runs the hover and forward-flight cases')
     return o
 
 
