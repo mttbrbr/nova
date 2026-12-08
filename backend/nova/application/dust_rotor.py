@@ -169,8 +169,9 @@ class CollectiveTrim:
         """Thrust error (% of the target of the pair or rotor) and, for the torque-balanced coaxial pair, the torque
         difference (% of the mean torque)."""
         if self.layout == 'tandem':
-            thrust = max((t - self.target) / self.target * 100 for t in thrusts) if all(t >= self.target for t in thrusts) else \
-                max(abs(t - self.target) / self.target * 100 for t in thrusts) * (1 if sum(thrusts) >= 2 * self.target else -1)
+            # the rotor further from its share
+            worst = max(thrusts, key=lambda t: abs(t - self.target))
+            thrust = (worst - self.target) / self.target * 100
         else:
             thrust = (sum(thrusts) - self.count * self.target) / (self.count * self.target) * 100
         torque = None
@@ -179,12 +180,8 @@ class CollectiveTrim:
         return thrust, torque
 
     def converged(self, thrusts, torques, tolerance_pct):
-        if self.layout == 'tandem':
-            ok = all(abs(t - self.target) <= tolerance_pct / 100 * self.target for t in thrusts)
-        else:
-            ok = abs(self.errors(thrusts, torques)[0]) <= tolerance_pct
-        torque = self.errors(thrusts, torques)[1]
-        return ok and (torque is None or abs(torque) <= tolerance_pct)
+        thrust, torque = self.errors(thrusts, torques)
+        return abs(thrust) <= tolerance_pct and (torque is None or abs(torque) <= tolerance_pct)
 
     def step(self, thrusts, torques):
         """Record the run and move the collectives; returns the step of each rotor (rad)."""

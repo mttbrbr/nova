@@ -161,6 +161,12 @@ def test_continuing_a_run(tmp_path):
     dust = (case / 'dust.in').read_text()
     assert 'restart_from_file = T\nrestart_file = restart_res_0001.h5\nreset_time = T' in dust and 'HCAS' not in dust
     assert info['restart'] and info['particles_max'] == first['particles_max'] and {'restart_geo.h5', 'restart_res_0001.h5'} <= set(info['files'])
+    # every other step written, the first (already solved) step not when continuing
+    assert first['outputs'] == 12 * 18 + 1 and info['outputs'] == 3 * 18
+    assert f'end_res = {info["outputs"]}' in (case / 'dust_post.in').read_text()
+    # a quarter step short of the whole revolutions: DUST runs ceiling(tend / dt) steps
+    tend, dt = (float(re.search(rf'^{k} = ([\d.e-]+)', dust, re.M)[1]) for k in ('tend', 'dt'))
+    assert math.ceil(tend / dt) == 3 * 36 and info['final_time_s'] == pytest.approx(3 * 36 * dt)
     with pytest.raises(dust_rotorcraft.DustRotorcraftError):
         dust_rotorcraft.write(tmp_path / 'x', reference_rotor(), HEAD, MASS_KG, revolutions=2, average_revolutions=1)
 

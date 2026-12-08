@@ -220,9 +220,11 @@ def write(directory, rotor, head, mass_kg, layout='single', *, density=1.225, cl
     dt = period / steps
     tend = revolutions * period
     # results every other step: enough samples of the mean, half the output files
-    stride = 2 if steps >= 24 else 1
+    stride = 2 if steps >= 24 and steps % 2 == 0 else 1
     dt_out = stride * dt
-    outputs = int(math.floor(tend / dt_out + 1e-6)) + 1          # output_start = T writes the initial state too
+    # output_start = T writes the initial state too, except when continuing a run (DUST skips the first, already solved
+    # step); the last step is always written
+    outputs = steps * revolutions // stride + (0 if restart else 1)
     for k, ((centre, sign), (p0, p1c, p1s), (b0, b1c, b1s)) in enumerate(zip(rotors, pitch, flapping), start=1):
         refs += [f'reference_tag = Hub{k}', 'parent_tag = 0', f'origin = (/{centre[0]:.6f}, {centre[1]:.6f}, {centre[2]:.6f}/)',
                  'orientation = (/1.0,0.0,0.0, 0.0,1.0,0.0, 0.0,0.0,1.0/)', 'multiple = F', 'moving = F', '',
@@ -266,7 +268,8 @@ def write(directory, rotor, head, mass_kg, layout='single', *, density=1.225, cl
     lines = [
         'basename = ./Output/nova', '', f'u_inf = (/ {u_inf[0]:.6f}, {u_inf[1]:.6f}, {u_inf[2]:.6f} /)', f'u_ref = {tip:.6f}',
         f'rho_inf = {rho:.6f}', f'a_inf = {SOUND_SPEED}', '',
-        'tstart = 0.0', f'tend = {tend:.8f}', f'dt = {dt:.8f}', f'dt_out = {dt_out:.8f}', 'output_start = T', '',
+        # DUST runs ceiling(tend / dt) steps: a quarter step short of the whole revolutions ends on them exactly
+        'tstart = 0.0', f'tend = {tend - 0.25 * dt:.12g}', f'dt = {dt:.12g}', f'dt_out = {dt_out:.12g}', 'output_start = T', '',
         'geometry_file = geo_input.h5', 'reference_file = ./References.in', '',
         'fmm = T', 'vortstretch = T', 'diffusion = T', 'penetration_avoidance = F', '',
         'n_wake_panels = 1', f'n_wake_particles = {particles}',
@@ -330,7 +333,7 @@ def harmonics(t, values, omega):
     return [float(x) for x in coefficients]
 
 
-def _loads(texts, name, window):
+def _loads(texts, name, window, tolerance):
     text = texts.get(name)
     if text is None:
         raise DustRotorcraftError(f'DUST output missing: {name}')
@@ -338,7 +341,7 @@ def _loads(texts, name, window):
         loads = dust_case.read_loads(text)
     except dust_case.DustError as exc:
         raise DustRotorcraftError(str(exc)) from exc
-    keep = (loads[:, 0] >= window[0] - 1e-9) & (loads[:, 0] <= window[1] + 1e-9)
+    keep = (loads[:, 0] >= window[0] - tolerance) & (loads[:, 0] <= window[1] + tolerance)
     if keep.sum() < 3:
         raise DustRotorcraftError('The DUST run is shorter than the averaging window')
     return loads, keep
@@ -352,9 +355,10 @@ def results(texts, info):
     area = math.pi * R**2
     window = (info['final_time_s'] - info['average_revolutions'] * info['period_s'], info['final_time_s'])
     p0 = info['profile_power_per_rotor_w']
+    tolerance = 0.25 * info['time_step_s']
     rotors = []
     for rotor in info['rotors']:
-        loads, keep = _loads(texts, rotor['loads_file'], window)
+        loads, keep = _loads(texts, rotor['loads_file'], window, tolerance)
         t = loads[:, 0]
         thrust = float(loads[keep, 3].mean())
         torque = float(np.mean(-rotor['sign'] * loads[keep, 6]))
@@ -371,7 +375,7 @@ def results(texts, info):
                'flapping_deg': rotor.get('flapping_deg'),
                'thrust_history': [[float(a), float(b)] for a, b in zip(t, loads[:, 3])]}
         if rotor.get('flap_file'):
-            flap, inside = _loads(texts, rotor['flap_file'], window)
+            flap, inside = _loads(texts, rotor['flap_file'], window, tolerance)
             # whole revolutions: the last sample closes the first one's revolution
             inside &= flap[:, 0] < window[1] - 0.5 * info['output_step_s']
             # the upside-down rotor flaps (and is pushed) down in its own frame when it flaps up in the vehicle
