@@ -146,7 +146,8 @@ def write(directory, rotor, head, mass_kg, layout='single', *, density=1.225, cl
     factor). Per rotor (one value for all, or a list in the rotor order): `collective_deg` the control collective θ₇₅
     (default the closed-form hover collective), `cyclic_deg` (θ₁c, θ₁s), `flapping_deg` (β₀, β₁c, β₁s) in the vehicle
     convention (up positive; default the closed-form coning). `restart` = (geometry file, result file) of a previous run
-    of the same rotors continues it; `particle_revolutions` sizes the particle store (the first run's revolutions).
+    of the same rotors continues it; `particle_revolutions` sizes the particle store (all the revolutions of the runs
+    continued one after the other).
     Returns the case information."""
     if layout not in LAYOUTS:
         raise DustRotorcraftError(f'layout must be one of {", ".join(LAYOUTS)}')

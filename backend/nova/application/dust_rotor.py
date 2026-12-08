@@ -322,7 +322,9 @@ def run(blade, head, mass_kg, layout, density, raw_options, *, cancelled=None):
                                          average_revolutions=min(o['average_revolutions'], revolutions - 1),
                                          span_elements=o['span_elements'], wake_depth_radii=o['wake_depth_radii'],
                                          wake_length_radii=o['wake_length_radii'], tandem_gap_radii=o['tandem_gap_radii'],
-                                         restart=restart, particle_revolutions=o['revolutions'])
+                                         restart=restart,
+                                         # the particle store holds the wake of every run the trim continues
+                                         particle_revolutions=o['revolutions'] + (o['trim_runs'] - 1) * o['trim_revolutions'])
             case = {'case_directory': str(source), 'loads_files': dust_rotorcraft.loads_files(info),
                     'timeout_seconds': float(o['timeout_seconds'])}
             started = time.monotonic()
