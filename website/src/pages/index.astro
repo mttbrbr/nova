@@ -21,14 +21,16 @@ const tour = [
 
 const features = [
   ['Projects', 'air and marine propellers, drones, HAWT, VAWT'],
-  ['Drones', 'hover and cruise, rotor interference, quadplane VTOL, control'],
+  ['Drones', 'hover and cruise, rotor interference, quadplane VTOL, control; battery and cell-count trade, ISA altitude and wind, mass and balance with per-motor hover throttle'],
   ['Helicopters', 'single rotor with tail rotor, coaxial, tandem; hub, hinges, swashplate, forward-flight trim and range'],
+  ['Rotor head', 'MBDyn check with collective trim, flap stops, tail rotor from the MBDyn torque, elastic blades and Southwell fan plot'],
+  ['Free wake', 'DUST vortex particles for single, coaxial and tandem heads; interference within 0.4 % of the closed form'],
   ['Control', 'helicopter PID cascade or LQR with live loop margins; wind turbine pitch and yaw'],
   ['Acoustics', 'tonal and broadband noise of propellers, drones and HAWT'],
   ['Aerodynamics', 'BEMT, lifting line, sweeps and comparisons'],
   ['Structure', 'beam modes, coupled Campbell diagrams, layups'],
   ['Energy', 'Cp–λ, annual energy, LCOE, optimisers'],
-  ['Interop', 'OpenFAST, MBDyn rotor-head aeroelastics, PyWake, DUST, CalculiX, FMU, STL'],
+  ['Interop', 'OpenFAST, MBDyn rotor-head aeroelastics, PyWake, DUST free wake, CalculiX, FMU, STL'],
   ['Local first', 'projects in SQLite on your machine, no account; resizable panels'],
 ];
 ---
