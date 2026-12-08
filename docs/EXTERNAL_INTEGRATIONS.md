@@ -1,7 +1,7 @@
-# PyWake, OpenFAST and MBDyn integrations
+# PyWake, OpenFAST, MBDyn and DUST integrations
 
 NOVA includes integration code, not the external scientific programs. None of
-PyWake, OpenFAST or MBDyn is a dependency of NOVA's bundled Python runtime. Configure
+PyWake, OpenFAST, MBDyn or DUST is a dependency of NOVA's bundled Python runtime. Configure
 independently installed software in **Integrations**. The propeller workflow and
 its aerodynamic implementations remain unchanged.
 
@@ -381,8 +381,8 @@ Southwell with Rayleigh's K overestimates the higher modes of soft blades (the
 pinned blade's first elastic mode tends to √6 = 2.45/rev as EI → 0, Rayleigh
 gives √6.4). Rigid decks are byte-for-byte those of the rigid-only writer.
 
-Not modelled: interaction between the rotors of a coaxial or tandem pair. With
-elastic blades: chordwise offsets of the elastic axis, centre of mass and
+Not modelled: interaction between the rotors of a coaxial or tandem pair (the
+DUST free wake below models it in hover). With elastic blades: chordwise offsets of the elastic axis, centre of mass and
 aerodynamic centre, structural twist and flap–lag–torsion coupling of the
 section, non-uniform blades (mass and stiffness are uniform), control-system
 (pitch-link) flexibility, elastic blades on a teetering hub, unsteady airfoil
@@ -445,3 +445,172 @@ NOVA_MBDYN=~/.local/share/nova-external/mbdyn/develop-5373a64/mbdyn-docker.sh \
 
 Without it they are skipped; the deck writing and output reading are checked
 against trimmed real outputs in `backend/tests/fixtures/mbdyn/`.
+
+## DUST free wake (helicopter rotor heads)
+
+DUST (mid-fidelity aerodynamics: lifting lines, vortex lattices and panels with
+a vortex-particle wake; Politecnico di Milano, MIT licence,
+<https://public.gitlab.polimi.it/DAER/dust>) is the free-wake level of the
+rotor head for the rotor–rotor interaction of coaxial and tandem pairs. It is
+offered as the **Rotor wake: DUST free wake** option of **System → Rotor head →
+Aeroelastic check · MBDyn** (and `wake: dust` in the `mbdyn_rotor` workflow
+block); MBDyn's momentum inflow stays the default. NOVA writes the case
+(`backend/nova/physics/dust_rotorcraft.py`), runs `dust_pre`, `dust` and
+`dust_post` through the DUST integration (`backend/nova/adapters/dust.py`,
+executable `dust` with `dust_pre` and `dust_post` next to it) and reads the
+integral loads of every rotor (`backend/nova/application/dust_rotor.py`).
+
+Model, hover only: rigid blades as lifting lines at the closed-form collective
+and coning, constant rotor speed, the hub centres of the MBDyn case, the closed
+form's linear polar as a C81 table (the same table as the MBDyn case), one
+wake-panel row then vortex particles (fast multipole, stretching, diffusion),
+particles removed 4 R below the lowest rotor, the starting wake pushed down at
+the ideal induced velocity for the first three revolutions (DUST's HCAS). The
+counter-rotating rotor (coaxial lower, tandem rear) sits in a frame turned
+upside down and carries the opposite pitch and coning: with the symmetric polar
+this is the reflection of an ordinary rotor through the disk plane. DUST's mesh
+mirror is not used, because it is made for wings and does not give a lifting
+line whose leading edge leads (a first coaxial run with it gave a negative
+thrust on the upper rotor). The rear rotor of a tandem sits 0.2 R above the
+front one (`tandem_gap_radii`, about the CH-47's): the closed form and MBDyn put
+both disks in one plane, where the blades of overlapping rotors cross each
+other's lifting lines and DUST stops at the first step (Mach number above 1).
+Defaults: 12 revolutions of 36 steps, means over the last two, 16 lifting-line
+elements per blade (the tip region refined).
+
+Read back: thrust F_z and torque −sign·M_z of each rotor in its hub frame. The
+induced power is the DUST power less the closed-form profile power
+½ρNΩ³c_d0∫cr³dr (same polar, c_d = c_d0 below the stall); the induced-power
+factor κ = P_i / (T^{3/2}/√(2ρA)), for a pair over the sum of its rotors. For a
+pair a second run of one rotor alone at the same collective gives the isolated
+κ, and κ_pair / κ_alone is the interference factor DUST predicts, compared with
+the closed form's 1.2808 (coaxial, Leishman ch. 3) or √(2A/(2A − A_ov))
+(tandem overlap). Not trimmed: the thrust is what the free wake gives at the
+closed-form collective, which carries no interference in its inflow.
+
+Not modelled: forward flight, cyclic, flapping and lag (the blades are rigid at
+the closed-form coning), fuselage, compressibility and stall delay beyond the
+C81 table, the DUST–MBDyn coupling (see below).
+
+### Local installation used for qualification
+
+DUST 0.8.2-b (tag `0.8.2-b`, commit
+`b9e18655b76ac8ed0a2c0ae0c139676f02ef5958`, 19 May 2026, from the Politecnico
+di Milano GitLab; the older gitlab.com/dust_group repository stops at 0.6.1-b
+and uses the pre-0.7 CamelCase input keywords). Built in an `ubuntu:22.04`
+container limited to 2 CPU cores: Ubuntu packages gfortran 11, CMake, LAPACK /
+OpenBLAS, HDF5 1.10 and CGNS 4.2; preCICE 2.5.1 from its official
+`libprecice2_2.5.1_jammy.deb` (LGPL-3; DUST 0.8.2-b uses the preCICE 2 API) and
+pyprecice 2.5.0.4. The image is `nova-dust:local`
+(`~/.local/share/nova-external/dust/0.8.2-b/Dockerfile`). Two builds of the same
+commit, `install/` (standalone, `WITH_PRECICE=NO`) and `install-precice/`
+(`WITH_PRECICE=YES`, which always couples and stops without
+`../precice-config.xml`), with the build script `build.sh`, logs in
+`qualification/` and the coupling adapter of `utils/adapter` in
+`install-precice/adapter/`. The executable to enter in **Integrations → DUST**
+is `~/.local/share/nova-external/dust/0.8.2-b/bin/dust`; `bin/dust_pre` and
+`bin/dust_post` sit next to it. All three link to `dust-docker.sh`, which runs
+the program of its name in `nova-dust:local` (`--cpuset-cpus=0,1 --cpus=2`, two
+OpenMP threads)
+in the case directory. DUST stops with exit code 0 on input errors; NOVA reports
+the `ERROR` lines of its log when the loads file is missing. The wind-turbine
+DUST block (`backend/nova/physics/dust_case.py`) now writes the 0.7+ keywords
+as well.
+
+The tutorial `examples/robin` (ROBIN fuselage and four-blade rotor, 27 m/s)
+runs on this build (stopped after 107 of 201 steps, rotor thrust about 650–880 N
+in the shaft frame). The wind-turbine case of the farm block runs as well
+(default HAWT, 8 m/s, 107 rpm, 3 revolutions in 30 s: C_T 0.94 and C_P 0.54
+against BEMT 0.80 and 0.39, positive thrust and power; three revolutions are
+too few for the wake of a turbine at tip-speed ratio 7, run more before
+comparing).
+
+### Verification against the closed form
+
+Reference rotor of the tests (`backend/tests/reference_rotor.py`, 4 blades,
+R 8.18 m, 257.8 rpm, 7464 kg), hover at sea level, 12 revolutions of 36 steps,
+means over the last two, on 2 cores:
+
+| Case | DUST | Closed form | Difference |
+|---|---|---|---|
+| Single rotor: thrust | 67 812 N | 73 197 N | −7.4 % |
+| Single rotor: torque | 45 644 N·m | 48 778 N·m | −6.4 % |
+| Single rotor: κ, figure of merit | 1.181, 0.632 | 1.15 | +2.7 % |
+| Coaxial (spacing 0.2 R), one rotor alone at the pair's collective 5.41°: thrust, torque | 36 720 N, 24 548 N·m | 36 598 N, 24 975 N·m | +0.3 %, −1.7 % |
+| Same, κ | 1.127 | 1.15 | −2.0 % |
+| Coaxial pair: upper / lower thrust | 32 610 / 19 010 N | 36 598 N each | −10.9 / −48.1 % |
+| Coaxial pair: upper / lower torque | 24 032 / 19 312 N·m | 24 975 N·m each | −3.8 / −22.7 % |
+| Coaxial pair: κ of the pair | 1.450 | 1.15 × 1.2808 = 1.473 | −1.6 % |
+| **Coaxial interference factor** (κ pair / κ alone) | **1.286** | **1.2808** | **+0.4 %** |
+| Tandem (separation 1.7 R, rear rotor 0.2 R higher): front / rear thrust | 36 158 / 35 855 N | 36 598 N each | −1.2 / −2.0 % |
+| Tandem: front / rear torque | 24 378 / 24 483 N·m | 24 975 N·m each | −2.4 / −2.0 % |
+| Tandem: κ of the pair | 1.150 | 1.15 × 1.0175 = 1.170 | −1.7 % |
+| **Tandem interference factor** (κ pair / κ alone, the same isolated run) | **1.020** | **1.0175** | **+0.3 %** |
+
+Run times: single 716 s, coaxial pair 3122 s, tandem pair 1625 s, one rotor
+alone 1091 s (DUST on 2 cores; dust_pre and dust_post about a second). The
+isolated run of the coaxial and of the tandem pair is the same case (the same
+collective). The lower rotor works in the
+upper rotor's contracted wake: at the same collective it gives about half the
+upper rotor's thrust, so the closed form's equal sharing is not what an untrimmed
+pair does; the induced power of the pair against its thrust, however, matches
+Leishman's interference factor. Thrust ripple over the averaging window: 39 N
+single, 490 / 885 N upper / lower, 1102 / 571 N front / rear. The tandem rotors
+share the thrust almost equally and lose about 2 % of induced power to the
+overlap, as the momentum estimate says.
+
+The test fixtures (`backend/tests/fixtures/dust/`, R 0.7 m, 3 blades,
+1350 rpm, spacing 0.2 R, 8 revolutions of 24 steps) are real DUST outputs of a
+small coaxial rotor: one rotor alone 24.34 N at θ₇₅ 3.21° (closed form
+24.52 N), κ 1.090; the pair 22.97 / 9.29 N, κ 1.286, interference factor 1.18.
+The coarse, short run underestimates the interference; use the defaults for
+design numbers. The counter-rotating rotor was checked against an ordinary rotor
+on its own (5 revolutions): thrust 45.514 N and torque 2.7687 N·m in both. The
+small tandem pair (separation 1.7 R, 8 revolutions of 24 steps, 127 s) gives
+22.88 / 23.14 N and an interference factor of 1.042 (closed form 1.0175).
+
+Tests: `backend/tests/test_dust_rotorcraft.py` (case files, frames, polar, the
+reader on the fixtures, the runner and the workflow block with stand-in
+executables, error reporting). Real runs, skipped by default:
+`NOVA_DUST=~/.local/share/nova-external/dust/0.8.2-b/bin/dust pytest
+tests/test_dust_rotorcraft.py` (short runs of the small rotor, some minutes each on 2
+cores).
+
+### DUST–MBDyn coupling (preCICE)
+
+The documented route (DUST's `utils/adapter` and its `coupled_examples`) runs DUST and MBDyn side
+by side: MBDyn's `external structural` force sends the node motion through a
+socket to a Python adapter (`mbc_py`), which exchanges it with DUST through
+preCICE (serial implicit coupling, Aitken acceleration) and returns DUST's
+loads to MBDyn. It is built and runs locally, but it is not part of NOVA yet:
+the free-wake level above flies rigid blades, and an elastic rotor through the
+coupling (the MBDyn rotor model with an external force, the coupling-node files
+of DUST, the hub motion) is the next step.
+
+Installed for it:
+
+- MBDyn at the commit of the standard build (`develop`,
+  `5373a64fa0e76f4832f31476031bd2f245066ed2`, GPL-2.1) built again with the
+  Python interface (`--enable-python`, SWIG) in `nova-dust:local`:
+  `~/.local/share/nova-external/mbdyn/develop-5373a64-python/` (`build.sh`,
+  logs in `qualification/`, `install/libexec/mbpy/mbc_py.py`); the standard
+  build `develop-5373a64` is untouched.
+- DUST `install-precice/` (above) with the adapter in `install-precice/adapter/`,
+  preCICE 2.5.1 (LGPL-3, <https://precice.org>) and pyprecice 2.5.0.4 (LGPL-3)
+  in the image.
+- `~/.local/share/nova-external/dust/0.8.2-b/dust-mbdyn-coupled.sh`, which
+  runs a command (the examples' `python3 main.py`) in the image with both
+  installs mounted, on cores 0 and 1.
+
+Check: the DUST example `examples/coupled_examples/goland_wing` (Goland wing,
+6.1 m span, MBDyn beam model, DUST vortex-lattice wing), shortened to 0.1 s
+(100 steps of 1 ms), runs coupled in 517 s: three implicit coupling iterations
+per window, MBDyn converged at every step, the tip node moving up to 4.4 mm out
+of plane, the wing lift (180 m/s) growing from 0.60 to 1.13 kN as the wake
+develops; `dust_post` reads the coupled solution as usual (logs, loads and
+settings in `~/.local/share/nova-external/dust/0.8.2-b/qualification/goland-coupled/`). With equal end times
+MBDyn ends first and the adapter reports `got ABORT from peer` after DUST's 99th
+window, so MBDyn's final time is set one step past DUST's: DUST then completes
+all 100 windows and MBDyn stops on the closed socket (`ExtSocketHandler:
+recv()=0`, exit code 255, expected at the end of a coupled run).
+
