@@ -94,10 +94,10 @@ class DustCase(unittest.TestCase):
             self.assertEqual(blade.count('airfoil_table'), 5)
             self.assertEqual(sum(line.startswith('span =') for line in blade.splitlines()), 4)
             refs = (Path(tmp) / 'References.in').read_text()
-            self.assertIn('N_Blades = 3', refs)
-            self.assertIn(f'Rot_Rate = {100 * math.pi / 30:.8f}', refs)
+            self.assertIn('n_blades = 3', refs)
+            self.assertIn(f'rot_rate = {100 * math.pi / 30:.8f}', refs)
             self.assertAlmostEqual(info['period_s'], 0.6)
-            self.assertIn('EndRes = 72', (Path(tmp) / 'dust_post.in').read_text())
+            self.assertIn('end_res = 72', (Path(tmp) / 'dust_post.in').read_text())
             self._check_c81((Path(tmp) / 'airfoil_01.c81').read_text())
 
     def _check_c81(self, text):
@@ -125,7 +125,7 @@ class DustCase(unittest.TestCase):
             bin_dir = Path(tmp) / 'bin'
             bin_dir.mkdir()
             scripts = {
-                'dust_pre': "assert open('dust_pre.in').read().startswith('CompName'); open('geo_input.h5', 'w').write('x')",
+                'dust_pre': "assert open('dust_pre.in').read().startswith('comp_name'); open('geo_input.h5', 'w').write('x')",
                 'dust': "import os; assert os.path.exists('geo_input.h5'); open('Output/nova_res_0001.h5', 'w').write('x')",
                 'dust_post': "open('Postpro/nova_loads_rotor.dat', 'w').write('# header\\n0.0 0 0 10 0 0 5 ' + '0 ' * 12 + '\\n1.0 0 0 12 0 0 7 ' + '0 ' * 12)",
             }

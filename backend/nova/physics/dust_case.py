@@ -1,10 +1,10 @@
 """DUST (mid-fidelity vortex-particle solver, Politecnico di Milano, MIT licence) case writer and load reader.
 
 Nova writes a self-contained DUST case for a horizontal-axis rotor: one parametric lifting-line blade
-component (``ElType = l``) multiplied into a rotor by a rotating reference frame, the airfoil tables in
+component (``el_type = l``) multiplied into a rotor by a rotating reference frame, the airfoil tables in
 C81 format tabulated from Nova's own polars at each section, the solver settings and an
-``integral_loads`` post-processing analysis of the rotor in the global frame. Input syntax follows the
-DUST example cases (``examples/robin``) and the C81 reader ``src/io/mod_c81.f90``.
+``integral_loads`` post-processing analysis of the rotor in the global frame. Input syntax of DUST 0.7 and later
+(snake-case keywords, release 0.8.2-b), after the example cases (``examples/robin``) and the C81 reader ``src/io/mod_c81.f90``.
 
 Frame: the rotor axis is global z, the free stream blows along +z, blades start along +y and rotate about
 +z (a blade at +y moves towards −x). Sections have the chord along x with the leading edge towards −x
@@ -53,7 +53,7 @@ def write(directory, rotor, polar, *, velocity, rpm, pitch_axis=0.25, sections=9
     twist = np.interp(r, radius, np.asarray(rotor.twist_deg)) + float(rotor.pitch_deg)
     omega = rpm * math.pi / 30
     files = {}
-    blade = ['MeshFileType = parametric', 'ElType = l', '', f'starting_point = (/0.0, {hub:.6f}, 0.0/)',
+    blade = ['mesh_file_type = parametric', 'el_type = l', '', f'starting_point = (/0.0, {hub:.6f}, 0.0/)',
              f'reference_chord_fraction = {pitch_axis:.4f}', '']
     for k in range(sections):
         reynolds = max(1e4, chord[k] * math.hypot(velocity, omega * r[k]) / kinematic_viscosity)
@@ -67,10 +67,10 @@ def write(directory, rotor, polar, *, velocity, rpm, pitch_axis=0.25, sections=9
             blade += [f'span = {span:.6f}', 'sweep = 0.0', 'dihed = 0.0', f'nelem_span = {count}', 'type_span = uniform', '']
     files['blade.in'] = '\n'.join(blade) + '\n'
     files['References.in'] = '\n'.join([
-        'Reference_Tag = Hub', 'Parent_Tag = 0', 'Origin = (/0.0, 0.0, 0.0/)', 'Orientation = (/1.0,0.0,0.0, 0.0,1.0,0.0, 0.0,0.0,1.0/)',
-        'Multiple = T', 'Moving = F', '', 'Multiplicity = {', '  MultType = rotor', f'  N_Blades = {blades}', '  Rot_Axis = (/0.0, 0.0, 1.0/)',
-        f'  Rot_Rate = {omega:.8f}', '  Psi_0 = 0.0', '  Hub_Offset = 0.0', '  N_dofs = 0', '}', ''])
-    files['dust_pre.in'] = 'CompName = Rotor\nGeoFile = blade.in\nRefTag = Hub\n\nFileName = ./geo_input.h5\n'
+        'reference_tag = Hub', 'parent_tag = 0', 'origin = (/0.0, 0.0, 0.0/)', 'orientation = (/1.0,0.0,0.0, 0.0,1.0,0.0, 0.0,0.0,1.0/)',
+        'multiple = T', 'moving = F', '', 'multiplicity = {', '  mult_type = rotor', f'  n_blades = {blades}', '  rot_axis = (/0.0, 0.0, 1.0/)',
+        f'  rot_rate = {omega:.8f}', '  psi_0 = 0.0', '  hub_offset = 0.0', '  n_dofs = 0', '}', ''])
+    files['dust_pre.in'] = 'comp_name = Rotor\ngeo_file = blade.in\nref_tag = Hub\n\nfile_name = ./geo_input.h5\n'
     period = 2 * math.pi / omega
     dt = period / steps_per_revolution
     tend = revolutions * period
@@ -79,18 +79,18 @@ def write(directory, rotor, polar, *, velocity, rpm, pitch_axis=0.25, sections=9
     files['dust.in'] = '\n'.join([
         'basename = ./Output/nova', f'u_inf = (/ 0.0, 0.0, {velocity:.6f} /)', '',
         'tstart = 0.0', f'tend = {tend:.8f}', f'dt = {dt:.8f}', f'dt_out = {dt:.8f}', 'output_start = T', '',
-        'GeometryFile = geo_input.h5', 'ReferenceFile = ./References.in', '',
-        f'VortexRad = {core:.6f}', 'FMM = T', 'Vortstretch = T', 'Diffusion = T', 'PenetrationAvoidance = F', '',
+        'geometry_file = geo_input.h5', 'reference_file = ./References.in', '',
+        f'vortex_rad = {core:.6f}', 'fmm = T', 'vortstretch = T', 'diffusion = T', 'penetration_avoidance = F', '',
         'n_wake_panels = 1', f'n_wake_particles = {particles}',
         f'particles_box_min = (/ {-1.5 * tip:.4f}, {-1.5 * tip:.4f}, {-0.5 * tip:.4f}/)',
         f'particles_box_max = (/ {1.5 * tip:.4f}, {1.5 * tip:.4f}, {box:.4f}/)', '',
-        f'BoxLength = {3 * tip:.4f}', f'NBox = (/1,1,{max(1, math.ceil((box + 0.5 * tip) / (3 * tip)))}/)',
-        f'OctreeOrigin = (/{-1.5 * tip:.4f}, {-1.5 * tip:.4f}, {-0.5 * tip:.4f}/)', 'NOctreeLevels = 6', 'MinOctreePart = 5',
-        'MultipoleDegree = 2', '', 'LLtol = 1.0e-4', 'LLdamp = 5.0', ''])
+        f'box_length = {3 * tip:.4f}', f'n_box = (/1,1,{max(1, math.ceil((box + 0.5 * tip) / (3 * tip)))}/)',
+        f'octree_origin = (/{-1.5 * tip:.4f}, {-1.5 * tip:.4f}, {-0.5 * tip:.4f}/)', 'n_octree_levels = 6', 'min_octree_part = 5',
+        'multipole_degree = 2', '', 'll_tol = 1.0e-4', 'll_damp = 5.0', ''])
     steps = int(round(tend / dt))
     files['dust_post.in'] = '\n'.join([
-        'data_basename = ./Output/nova', 'basename = ./Postpro/nova', '', 'Analysis = {', 'Type = integral_loads', 'Name = loads_rotor',
-        'StartRes = 1', f'EndRes = {steps}', 'StepRes = 1', 'Format = dat', 'Component = Rotor', 'Reference_Tag = 0', '}', ''])
+        'data_basename = ./Output/nova', 'basename = ./Postpro/nova', '', 'analysis = {', 'type = integral_loads', 'name = loads_rotor',
+        'start_res = 1', f'end_res = {steps}', 'step_res = 1', 'format = dat', 'component = Rotor', 'reference_tag = 0', '}', ''])
     for name, text in files.items():
         (directory / name).write_text(text)
     (directory / 'Output').mkdir(exist_ok=True)

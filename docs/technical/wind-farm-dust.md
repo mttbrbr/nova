@@ -60,10 +60,13 @@ twist raises the incidence of this inflow, so the turbine twist (which lowers it
 opposite sign. Thrust is $F_z$, torque $M_z$ and power $M_z\Omega$, averaged over the last revolution.
 DUST uses its default air density, so the block accepts air only.
 
-The three-stage adapter was tested with stand-in executables. **The case has not been run with a real
-DUST build**: building DUST locally was not possible in this session, so the frame and sign
-conventions above are checked against the DUST examples only. Run the block once against a known
-rotor before relying on it.
+The three-stage adapter is tested with stand-in executables. The case now uses the input keywords of
+DUST 0.7 and later (snake case: `comp_name`, `el_type`, `rot_rate`, …; the older CamelCase keywords
+are rejected) and runs on DUST 0.8.2-b (local build, see `docs/EXTERNAL_INTEGRATIONS.md`): the default
+HAWT at 8 m/s and 107 rpm gives positive thrust and power with the sign conventions above, $C_T$ 0.94
+and $C_P$ 0.54 after 3 revolutions against BEMT's 0.80 and 0.39. Three revolutions are too few for the
+wake of a turbine at tip-speed ratio 7, so this checks the case, not the BEMT: run more revolutions
+before comparing.
 
 ### Code
 
@@ -74,4 +77,4 @@ rotor before relying on it.
 
 - Jensen, N. O. (1983). *A note on wind generator interaction*. Risø-M-2411.
 - Katic, I., Højstrup, J., Jensen, N. O. (1986). *A simple model for cluster efficiency*. EWEC 1986.
-- DUST — <https://gitlab.com/dust_group/dust> (MIT licence).
+- DUST — <https://public.gitlab.polimi.it/DAER/dust> (MIT licence; 0.8.2-b used).
