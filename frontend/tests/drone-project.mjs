@@ -78,6 +78,7 @@ try {
   await page.getByRole('button', { name: 'Wing (VTOL)', exact: true }).click();
   await page.getByRole('group', { name: 'Wing', exact: true }).getByRole('button', { name: 'Quadplane', exact: true }).click();
   await page.getByRole('button', { name: 'Compute performance', exact: true }).click();
+  await page.getByRole('tab', { name: 'Cruise (wing)', exact: true }).waitFor({ timeout: 90000 });
   await page.getByRole('tab', { name: 'Cruise (wing)', exact: true }).click();
   await page.getByText('Mission range', { exact: true }).waitFor({ timeout: 90000 });
   await shot('drone-cruise');

@@ -515,7 +515,7 @@ def workflow(config, canonical=None, airfoil=None):
     def edge(a, ap, b, bp):
         return {'source': a, 'source_port': ap, 'target': b, 'target_port': bp}
     capacity = float(battery.get('capacity_mah') or 5000.0)
-    kv = float((config.get('motor') or {}).get('kv_rpm_per_v') or 920.0)
+    kv = float((config.get('motor') or {}).get('kv_rpm_per_v') or 620.0)
     nodes = [
         node('propeller', 'rotor_propeller', {'geometry': spec['geometry'], 'section': spec['section'], 'method': 'bemt', 'bindings': {}}, 0, 0),
         node('optimiser', 'design_optimizer', {

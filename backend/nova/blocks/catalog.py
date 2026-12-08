@@ -355,7 +355,7 @@ BLOCKS = {
         family='specific', category='Drone', label='Motor (brushless)',
         description='Brushless DC motor: Kv, winding resistance, no-load current, current limit and mass. K_t = 60 / (2π K_v).',
         inputs=[], outputs=[port('motor', 'motor')],
-        defaults={'name': 'motor', 'kv_rpm_per_v': 920.0, 'resistance_ohm': 0.08, 'no_load_current_a': 0.5, 'max_current_a': 40.0,
+        defaults={'name': 'motor', 'kv_rpm_per_v': 620.0, 'resistance_ohm': 0.08, 'no_load_current_a': 0.5, 'max_current_a': 40.0,
                   'mass_kg': 0.06}),
     'drone_battery': dict(
         family='specific', category='Drone', label='Battery',
