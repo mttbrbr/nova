@@ -41,7 +41,7 @@ def _case(case):
 class MBDynAdapter(ExternalAdapter):
     def describe(self):
         return AdapterDescriptor('mbdyn', 'MBDyn', '1.0',
-                                 'Runs a Nova-written MBDyn rotor-head case (rigid blades on hinges, swashplate pitch, blade '
+                                 'Runs a Nova-written MBDyn rotor-head case (rigid or elastic blades on hinges, swashplate pitch, blade '
                                  'aerodynamics, rotor inflow) for helicopters and drones; reads loads, flapping, lag and the '
                                  'natural frequencies.', 'GPL-2.1 (external solver, installed independently)', ('local_executable',),
                                  {'case': Port('mbdyn_case', 'native', shape='record')},
@@ -71,7 +71,7 @@ class MBDynAdapter(ExternalAdapter):
             raise AdapterError('MBDyn timeout must be 0–3600 s')
         stages = tuple(ProcessSpec(Path(configuration.executable), ('-f', f'{name}.mbd', '-o', name), timeout)
                        for name in (mbdyn_case.VACUUM, mbdyn_case.MAIN))
-        return PreparedCase(stages, INPUTS, tuple(mbdyn_case.output_files(case['case'])))
+        return PreparedCase(stages, INPUTS, tuple(mbdyn_case.output_files(case['case'], bool(case.get('elastic')))))
 
     def collect(self, directory, prepared):
         texts = {name: safe_artifact(directory, name).read_text(errors='replace') for name in prepared.expected_outputs}

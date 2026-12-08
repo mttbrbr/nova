@@ -57,6 +57,10 @@ HEAD = {
     'flybar': {'enabled': False, 'paddle_lock_number': 1.2, 'hiller_ratio': 0.5},
     'support': {'body_frequency_hz': None, 'body_damping_ratio': 0.05},
     'forward_speed_m_s': 8.0,
+    # blade structure of the MBDyn check: rigid (one body on the hinges) or elastic (beam elements); stiffnesses in N·m²,
+    # empty = estimated from the section (``blade_structure``)
+    'blade_structure': {'model': 'rigid', 'flap_stiffness_nm2': None, 'lag_stiffness_nm2': None, 'torsion_stiffness_nm2': None,
+                        'mass_per_length_kg_m': None, 'elements': 4, 'damping_ratio': 0.01},
 }
 # typical equivalent hinges when the hub type changes (the interface proposes them)
 HUB_PRESETS = {
@@ -82,7 +86,7 @@ def _num(group, key, low, high, name, default=None):
 
 def settings(head):
     h = {**HEAD, **(head or {})}
-    for key in ('tail', 'coaxial', 'tandem', 'flybar', 'support'):
+    for key in ('tail', 'coaxial', 'tandem', 'flybar', 'support', 'blade_structure'):
         h[key] = {**HEAD[key], **((head or {}).get(key) or {})}
     return h
 
@@ -362,13 +366,216 @@ def analyse(rotor, head, mass_kg, layout='single', inertia_kg_m2=None, density_k
         notes.append(f'The control phase {phase:.0f}° differs from the flapping lag {lag:.0f}° by {cross:.0f}°: pitch and roll commands cross-couple')
     if gamma < 2 or gamma > 15:
         notes.append(f'Lock number {gamma:.1f} outside the usual 2–15: check the blade mass')
-    return {'values': values, 'flapping': flapping, 'mixing': mixing, 'tail': tail, 'flybar': flybar, 'ground_resonance': resonance,
-            'geometry': {'radius_m': R, 'blades': N, 'flap_hinge_m': x0, 'lag_hinge_m': lag_offset * R, 'precone_deg': math.degrees(precone),
+    out = {'values': values, 'flapping': flapping, 'mixing': mixing, 'tail': tail, 'flybar': flybar, 'ground_resonance': resonance,
+           'geometry': {'radius_m': R, 'blades': N, 'flap_hinge_m': x0, 'lag_hinge_m': lag_offset * R, 'precone_deg': math.degrees(precone),
                          'mast_height_m': mast, 'layout': layout, 'hub_type': h['hub_type'],
                          'coaxial_spacing_m': (h['coaxial'].get('spacing_m') or 0.2 * R) if layout == 'coaxial' else None,
                          'tandem_separation_m': (h['tandem'].get('separation_m') or 1.7 * R) if layout == 'tandem' else None,
                          'tail_radius_m': tail['radius_m'] if tail else None, 'tail_arm_m': tail['arm_m'] if tail else None},
-            'notes': notes}
+           'notes': notes}
+    if h['blade_structure'].get('model') not in STRUCTURE_MODELS:
+        raise HelicopterError(f'The blade structure model must be one of {", ".join(STRUCTURE_MODELS)}')
+    if h['blade_structure']['model'] == 'elastic':
+        out['blade_structure'] = blade_structure(rotor, head, out)
+        notes.extend(out['blade_structure']['notes'])
+    return out
+
+
+# ==================================================================== elastic blade (MBDyn check)
+# The MBDyn rotor-head check can replace the rigid blade by beam elements (``nova.physics.mbdyn_case``). Here: the blade
+# properties, given or estimated, and the closed-form rotating frequencies the MBDyn run is compared with.
+#
+#   section estimate   thin-walled closed section: an elliptical shell of chord c, thickness SECTION_THICKNESS c and wall
+#                      SECTION_WALL c, I = h ∮ y² ds along the midline, torsion by the Bredt–Batho formula J = 4 A² h / p
+#                      (T. H. G. Megson, Aircraft Structures for Engineering Students, Elsevier); the wall a quasi-isotropic
+#                      carbon/epoxy laminate, E and G from the T300/5208 lamina (E₁ 181 GPa, E₂ 10.3 GPa, G₁₂ 7.17 GPa,
+#                      ν₁₂ 0.28; S. W. Tsai and H. T. Hahn, Introduction to Composite Materials, Technomic 1980) through the
+#                      Tsai–Pagano invariants: E ≈ 69.7 GPa, G ≈ 26.9 GPa
+#   rotating frequency Southwell's formula ω² = ω₀² + K Ω² (R. V. Southwell and F. Gough, The free transverse vibration of
+#                      airscrew blades, ARC R&M 766, 1921; W. Johnson, Rotorcraft Aeromechanics, Cambridge 2013; R. L. Bielawa,
+#                      Rotary Wing Structural Dynamics and Aeroelasticity, 2nd ed., AIAA 2006): ω₀ the non-rotating frequency
+#                      of the uniform beam from the hinge to the tip, pinned with the hinge spring at the root and free at the
+#                      tip (the classical characteristic equation, βL = 3.927, 7.069 pinned, 1.875, 4.694 clamped), K the
+#                      Southwell coefficient by Rayleigh's quotient with that mode shape φ and the centrifugal tension
+#                      T(x) = m Ω² ∫ₓᴸ (x₀ + s) ds of the blade at the hinge offset x₀:
+#                        K = ∫ [x₀/L (1 − ξ) + (1 − ξ²)/2] φ'² dξ / ∫ φ² dξ       (1.193 for the first cantilever mode,
+#                                                                                 1 + 3/2 x₀/L for the rigid hinge mode)
+#                      in-plane (lag) ω² = ω₀² + (K − 1) Ω²; torsion of a thin section clamped at the pitch bearing (rigid
+#                      control system), ω₀ = (π/2) √(GJ / i_θ) / L, ω² = ω₀² + Ω² (the propeller moment). Rayleigh's quotient
+#                      with the non-rotating shape overestimates K, most for the higher modes of soft blades.
+STRUCTURE_MODELS = ('rigid', 'elastic')
+SECTION_THICKNESS = 0.12
+SECTION_WALL = 0.02
+LAMINA_T300_5208 = {'E1': 181e9, 'E2': 10.3e9, 'G12': 7.17e9, 'nu12': 0.28}
+
+
+def quasi_isotropic(E1, E2, G12, nu12):
+    """In-plane modulus E and shear modulus G of a quasi-isotropic laminate of the lamina (Tsai–Pagano invariants,
+    Tsai & Hahn 1980): E = (U₁² − U₄²) / U₁, G = U₅."""
+    d = 1 - nu12**2 * E2 / E1
+    q11, q22, q12, q66 = E1 / d, E2 / d, nu12 * E2 / d, G12
+    u1 = (3 * q11 + 3 * q22 + 2 * q12 + 4 * q66) / 8
+    u4 = (q11 + q22 + 6 * q12 - 4 * q66) / 8
+    u5 = (q11 + q22 - 2 * q12 + 4 * q66) / 8
+    return (u1**2 - u4**2) / u1, u5
+
+
+def section_estimate(chord):
+    """Flapwise EI, chordwise EI and GJ (N·m²) of a thin-walled elliptical shell of the chord (see above)."""
+    E, G = quasi_isotropic(**LAMINA_T300_5208)
+    a, b, h = chord / 2, SECTION_THICKNESS * chord / 2, SECTION_WALL * chord
+    theta = np.linspace(0, 2 * math.pi, 2001)
+    x, y = a * np.cos(theta), b * np.sin(theta)
+    ds = np.hypot(a * np.sin(theta), b * np.cos(theta))
+    perimeter = float(np.trapezoid(ds, theta))
+    i_flap = h * float(np.trapezoid(y**2 * ds, theta))
+    i_lag = h * float(np.trapezoid(x**2 * ds, theta))
+    j = 4 * (math.pi * a * b)**2 * h / perimeter
+    return {'flap_stiffness_nm2': E * i_flap, 'lag_stiffness_nm2': E * i_lag, 'torsion_stiffness_nm2': G * j,
+            'youngs_modulus_pa': E, 'shear_modulus_pa': G, 'thickness_ratio': SECTION_THICKNESS, 'wall_m': h, 'chord_m': chord}
+
+
+def _beam_matrix(lam, kappa):
+    """Boundary conditions of φ = A (cosh − cos) + B sinh + D sin (φ(0) = 0 built in): root spring φ''(0) = κ φ'(0)
+    (κ = k L / EI; clamped when infinite), free tip φ''(1) = φ'''(1) = 0; rows scaled to stay bounded."""
+    ch, sh, co, si = math.cosh(lam), math.sinh(lam), math.cos(lam), math.sin(lam)
+    root = [0.0, 1.0, 1.0] if math.isinf(kappa) else [2 * lam / (1 + kappa), -kappa / (1 + kappa), -kappa / (1 + kappa)]
+    return np.array([root, [(ch + co) / ch, sh / ch, -si / ch], [(sh - si) / ch, 1.0, -co / ch]])
+
+
+def beam_modes(kappa, count):
+    """The first `count` bending modes of a uniform beam pinned at the root with a rotational spring κ (infinite: clamped),
+    free at the tip: [{'lambda': βL, 'coefficients': (A, B, D)}], the hinge mode first when the root is not clamped."""
+    from scipy.optimize import brentq
+
+    def det(lam):
+        return float(np.linalg.det(_beam_matrix(lam, kappa)))
+    grid = np.arange(0.02, 4 * count + 4, 0.01)
+    values = [det(x) for x in grid]
+    roots = [brentq(det, a, b, xtol=1e-12) for a, b, fa, fb in zip(grid[:-1], grid[1:], values[:-1], values[1:]) if fa * fb < 0]
+    modes = []
+    if not math.isinf(kappa) and (not roots or roots[0] > 1.8752):
+        # the hinge mode lies below the clamped βL = 1.875; a spring too soft for the scan: rigid, λ⁴ = 3κ (Rayleigh)
+        modes.append({'lambda': (3 * kappa)**0.25, 'coefficients': None})
+    for lam in roots:
+        _, _, vt = np.linalg.svd(_beam_matrix(lam, kappa))
+        modes.append({'lambda': lam, 'coefficients': tuple(float(x) for x in vt[-1])})
+    return modes[:count]
+
+
+def mode_shape(mode, xi):
+    """φ(ξ) of a bending mode of ``beam_modes`` (ξ from the root to the tip), 1 at the tip."""
+    xi = np.asarray(xi, float)
+    if mode['coefficients'] is None:
+        return xi.copy()
+    lam = mode['lambda']
+    A, B, D = mode['coefficients']
+
+    def phi(x):
+        return A * (np.cosh(lam * x) - np.cos(lam * x)) + B * np.sinh(lam * x) + D * np.sin(lam * x)
+    return phi(xi) / phi(1.0)
+
+
+def southwell_coefficient(mode, offset_ratio):
+    """K = ∫ [x₀/L (1 − ξ) + (1 − ξ²)/2] φ'² dξ / ∫ φ² dξ (Rayleigh's quotient, see above)."""
+    xi = np.linspace(0, 1, 2001)
+    phi = mode_shape(mode, xi)
+    slope = np.gradient(phi, xi)
+    return float(np.trapezoid((offset_ratio * (1 - xi) + (1 - xi**2) / 2) * slope**2, xi) / np.trapezoid(phi**2, xi))
+
+
+def _fan(modes, omega):
+    """Frequencies (Hz) of the modes from standstill to 1.25 times the rotor speed (Southwell's formula)."""
+    rows = []
+    for W in np.linspace(0, 1.25 * omega, 26):
+        row = {'rpm': float(W * 30 / math.pi)}
+        for m in modes:
+            row[m['key']] = float(math.sqrt(max(m['nonrotating_rad_s']**2 + m['factor'] * W**2, 0.0)) / (2 * math.pi))
+        rows.append(row)
+    return rows
+
+
+def blade_structure(rotor, head, closed):
+    """Blade properties of the elastic MBDyn blade (given or estimated) and the closed-form natural frequencies: the hinge
+    modes, the elastic flap and lag modes and the first torsion mode at the rotor speed, and a fan plot (frequency
+    against rotor speed) from Southwell's formula. `closed` is the ``analyse`` result of the same rotor."""
+    h = settings(head)
+    s = h['blade_structure']
+    v, g = closed['values'], closed['geometry']
+    R = float(rotor['radius_m'])
+    stations = sorted(rotor['stations'], key=lambda x: x['radius_m'])
+    r = np.array([x['radius_m'] for x in stations], float)
+    c75 = float(np.interp(0.75 * R, r, [x['chord_m'] for x in stations]))
+    omega = v['rotor_rpm'] * math.pi / 30
+    teeter = h['hub_type'] == 'teetering'
+    e_f, e_l = g['flap_hinge_m'], g['lag_hinge_m']
+    k_beta = float(h.get('flap_spring_nm_per_rad') or 0.0)
+    k_zeta = float(h.get('lag_spring_nm_per_rad') or 0.0)
+    lag_hinge = not teeter and (e_l > 0 or k_zeta > 0)
+    hinges = ([e_f] if not teeter else []) + ([e_l] if lag_hinge else [])
+    inner, outer = min(hinges, default=0.0), max(hinges, default=0.0)
+    notes, estimated = [], []
+    estimate = section_estimate(c75)
+    props = {}
+    for key, name in (('flap_stiffness_nm2', 'Flapwise EI'), ('lag_stiffness_nm2', 'Chordwise EI'), ('torsion_stiffness_nm2', 'Torsional GJ')):
+        value = s.get(key)
+        if value is None:
+            value = estimate[key]
+            estimated.append(key)
+        props[key] = _num({'x': value}, 'x', 1e-6, 1e12, name)
+    span = R - inner
+    if s.get('mass_per_length_kg_m') is None:
+        mass = v['blade_mass_kg'] / span
+    else:
+        mass = _num(s, 'mass_per_length_kg_m', 1e-5, 1e5, 'Mass per length')
+        if abs(mass * span / v['blade_mass_kg'] - 1) > 0.01:
+            notes.append(f'Elastic blade: the mass per length gives {mass * span:.3g} kg a blade, the closed form uses {v["blade_mass_kg"]:.3g} kg')
+    elements = s.get('elements')
+    if isinstance(elements, bool) or not isinstance(elements, (int, float)) or int(elements) != elements or not 2 <= elements <= 10:
+        raise HelicopterError('The elastic blade needs 2–10 beam elements')
+    damping = _num(s, 'damping_ratio', 0.0, 0.2, 'Structural damping', 0.0)
+    if estimated:
+        names = {'flap_stiffness_nm2': 'flapwise EI', 'lag_stiffness_nm2': 'chordwise EI', 'torsion_stiffness_nm2': 'GJ'}
+        notes.append(f'Elastic blade: {", ".join(names[k] for k in estimated)} estimated from a thin-walled section of the '
+                     f'{c75 * 1000:.3g} mm chord (elliptical shell {SECTION_THICKNESS * 100:g} % thick, wall {SECTION_WALL * 100:g} % '
+                     f'of the chord = {estimate["wall_m"] * 1000:.2g} mm, quasi-isotropic carbon/epoxy E {estimate["youngs_modulus_pa"] / 1e9:.3g} GPa, '
+                     f'G {estimate["shear_modulus_pa"] / 1e9:.3g} GPa, Tsai & Hahn): give the real values')
+    i_theta = mass * c75**2 / 24             # torsional inertia per length, as the rigid blade of the MBDyn case
+    modes = []
+
+    def bending(kind, label, root, stiffness, spring, clamped, count, lag):
+        length = R - root
+        kappa = math.inf if clamped else spring * length / stiffness
+        scale = math.sqrt(stiffness / (mass * length**4))
+        for n, mode in enumerate(beam_modes(kappa, count)):
+            k = southwell_coefficient(mode, root / length)
+            number = n + 1 if clamped else n
+            modes.append({'key': f'{kind}_{number}' if number else f'{kind}_hinge',
+                          'label': f'{label} {f"elastic {number}" if number else "hinge mode"}',
+                          'kind': kind, 'lambda': mode['lambda'], 'coefficients': mode['coefficients'], 'kappa': None if clamped else kappa,
+                          'root_m': root, 'length_m': length, 'nonrotating_rad_s': mode['lambda']**2 * scale, 'southwell': k,
+                          'factor': k - 1 if lag else k})
+
+    bending('flap', 'Flap', e_f, props['flap_stiffness_nm2'], k_beta, teeter, 3, False)
+    if lag_hinge:
+        bending('lag', 'Lag', e_l, props['lag_stiffness_nm2'], k_zeta, False, 2, True)
+    else:
+        bending('lag', 'Lag', e_f, props['lag_stiffness_nm2'], 0.0, True, 1, True)
+    t_len = R - outer
+    modes.append({'key': 'torsion_1', 'label': 'Torsion 1', 'kind': 'torsion', 'lambda': math.pi / 2, 'coefficients': None, 'kappa': None,
+                  'root_m': outer, 'length_m': t_len, 'nonrotating_rad_s': math.pi / 2 / t_len * math.sqrt(props['torsion_stiffness_nm2'] / i_theta),
+                  'southwell': 1.0, 'factor': 1.0})
+    for m in modes:
+        w = math.sqrt(max(m['nonrotating_rad_s']**2 + m['factor'] * omega**2, 0.0))
+        m.update(nonrotating_hz=m['nonrotating_rad_s'] / (2 * math.pi), rotating_hz=w / (2 * math.pi), rotating_per_rev=w / omega)
+    if teeter:
+        notes.append('Elastic blade on a teetering hub: the closed form takes the blades clamped at the hub (the collective modes)')
+    first = {kind: next(m for m in modes if m['key'] == f'{kind}_1') for kind in ('flap', 'lag', 'torsion')}
+    return {'model': s['model'], **props, 'mass_per_length_kg_m': mass, 'torsion_inertia_kg_m': i_theta, 'elements': int(elements),
+            'damping_ratio': damping, 'estimated': estimated, 'section': estimate, 'chord_m': c75,
+            'beam_root_m': outer, 'mass_root_m': inner, 'lag_hinge': lag_hinge, 'modes': modes, 'fan': _fan(modes, omega),
+            'flap_elastic_per_rev': first['flap']['rotating_per_rev'], 'lag_elastic_per_rev': first['lag']['rotating_per_rev'],
+            'torsion_per_rev': first['torsion']['rotating_per_rev'], 'notes': notes}
 
 
 # ==================================================================== forward flight

@@ -165,3 +165,71 @@ def test_tail_rotor_for_a_given_torque():
     assert less['thrust_n'] == pytest.approx(0.9 * closed['tail']['thrust_n']) and less['power_w'] < same['power_w']
     coax = helicopter.analyse(reference_rotor(), head, MASS_KG, 'coaxial')
     assert helicopter.tail_for_torque(reference_rotor(), head, coax, 1e4) is None
+
+
+# ---------------------------------------------------------------- elastic blade (closed form of the MBDyn check)
+ELASTIC = {'rpm': RPM, 'flap_hinge_offset_pct': FLAP_HINGE_PCT, 'blade_mass_kg': BLADE_KG, 'blade_structure': {'model': 'elastic'}}
+
+
+def test_uniform_beam_modes_and_southwell_coefficients():
+    # classical βL of the uniform beam (clamped–free 1.8751, 4.6941, 7.8548; pinned–free 0, 3.9266, 7.0686) and the
+    # Southwell coefficients by Rayleigh's quotient: 1.193 for the first cantilever mode (Southwell & Gough 1921),
+    # 1 + 3/2 x₀/L for the rigid hinge mode (the closed form's ν_β² = 1 + 3e/2(1 − e))
+    clamped = helicopter.beam_modes(math.inf, 3)
+    assert [m['lambda'] for m in clamped] == pytest.approx([1.8751, 4.6941, 7.8548], abs=1e-4)
+    assert helicopter.southwell_coefficient(clamped[0], 0.0) == pytest.approx(1.193, abs=1e-3)
+    assert helicopter.southwell_coefficient(clamped[1], 0.0) == pytest.approx(6.48, abs=0.01)
+    pinned = helicopter.beam_modes(0.0, 3)
+    assert [m['lambda'] for m in pinned] == pytest.approx([0.0, 3.9266, 7.0686], abs=1e-4)
+    assert helicopter.southwell_coefficient(pinned[0], 0.05) == pytest.approx(1 + 1.5 * 0.05, rel=1e-4)
+    # a root spring moves the hinge root between the pinned and the clamped values, the mode shapes are 1 at the tip
+    sprung = helicopter.beam_modes(10.0, 2)
+    assert 0 < sprung[0]['lambda'] < 1.8751 and 3.9266 < sprung[1]['lambda'] < 4.6941
+    xi = np.linspace(0, 1, 11)
+    for mode in sprung + clamped:
+        shape = helicopter.mode_shape(mode, xi)
+        assert shape[0] == pytest.approx(0.0, abs=1e-9) and shape[-1] == pytest.approx(1.0)
+
+
+def test_section_estimate_and_elastic_blade():
+    # quasi-isotropic T300/5208 laminate (Tsai & Hahn): E ≈ 69.7 GPa, G ≈ 26.9 GPa
+    E, G = helicopter.quasi_isotropic(**helicopter.LAMINA_T300_5208)
+    assert E == pytest.approx(69.7e9, rel=2e-3) and G == pytest.approx(26.9e9, rel=2e-3)
+    # thin elliptical shell: a slender one (b ≪ a) tends to I_flap = (8/3) h a b², the circle to π h r³
+    c = 0.5
+    est = helicopter.section_estimate(c)
+    a, b, h = c / 2, 0.06 * c, 0.02 * c
+    assert est['flap_stiffness_nm2'] / E == pytest.approx(8 / 3 * h * a * b**2, rel=0.03)
+    assert est['lag_stiffness_nm2'] > 20 * est['flap_stiffness_nm2']
+    perimeter = 4 * a                    # slender ellipse (Ramanujan: +2 % at b/a = 0.12)
+    assert est['torsion_stiffness_nm2'] / G == pytest.approx(4 * (math.pi * a * b)**2 * h / perimeter, rel=0.05)
+    # the elastic blade of the reference rotor: estimated properties said in the notes, uniform mass of the blade
+    out = helicopter.analyse(reference_rotor(), ELASTIC, MASS_KG)
+    rigid = helicopter.analyse(reference_rotor(), {k: v for k, v in ELASTIC.items() if k != 'blade_structure'}, MASS_KG)
+    assert out['values'] == rigid['values'] and 'blade_structure' not in rigid
+    bs = out['blade_structure']
+    assert set(bs['estimated']) == {'flap_stiffness_nm2', 'lag_stiffness_nm2', 'torsion_stiffness_nm2'}
+    assert any('estimated from a thin-walled section' in n and '69.7 GPa' in n for n in out['notes'])
+    assert bs['mass_per_length_kg_m'] * (R - FLAP_HINGE_PCT / 100 * R) == pytest.approx(BLADE_KG)
+    modes = {m['key']: m for m in bs['modes']}
+    assert set(modes) == {'flap_hinge', 'flap_1', 'flap_2', 'lag_hinge', 'lag_1', 'torsion_1'}
+    # the hinge modes of the beam are the closed form's rigid blade
+    assert modes['flap_hinge']['rotating_per_rev'] == pytest.approx(out['values']['flap_frequency_per_rev'], rel=1e-3)
+    assert modes['lag_hinge']['rotating_per_rev'] == pytest.approx(out['values']['lag_frequency_per_rev'], rel=1e-3)
+    # Southwell: ω² = ω₀² + K Ω² (flap), ω₀² + (K − 1) Ω² (lag), ω₀² + Ω² (torsion)
+    omega = RPM * math.pi / 30
+    for key, extra in (('flap_1', 0), ('lag_1', -1), ('torsion_1', None)):
+        m = modes[key]
+        k = 1.0 if extra is None else m['southwell'] + extra
+        assert (m['rotating_per_rev'] * omega)**2 == pytest.approx((2 * math.pi * m['nonrotating_hz'])**2 + k * omega**2)
+    assert 2.5 < bs['flap_elastic_per_rev'] < 4.5
+    # the fan plot starts at standstill (the hinge modes at zero) and ends at 1.25 times the rotor speed
+    assert bs['fan'][0]['rpm'] == 0 and bs['fan'][0]['flap_hinge'] == pytest.approx(0.0, abs=1e-9)
+    assert bs['fan'][-1]['rpm'] == pytest.approx(1.25 * RPM)
+    # given values are used and not called estimated; validation
+    given = helicopter.analyse(reference_rotor(), {**ELASTIC, 'blade_structure': {'model': 'elastic', 'flap_stiffness_nm2': 1e6}}, MASS_KG)
+    assert given['blade_structure']['flap_stiffness_nm2'] == 1e6 and 'flap_stiffness_nm2' not in given['blade_structure']['estimated']
+    with pytest.raises(helicopter.HelicopterError, match='2–10 beam elements'):
+        helicopter.analyse(reference_rotor(), {**ELASTIC, 'blade_structure': {'model': 'elastic', 'elements': 1}}, MASS_KG)
+    with pytest.raises(helicopter.HelicopterError, match='structure model'):
+        helicopter.analyse(reference_rotor(), {**ELASTIC, 'blade_structure': {'model': 'flexible'}}, MASS_KG)

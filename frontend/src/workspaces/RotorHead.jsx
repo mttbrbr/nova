@@ -22,6 +22,7 @@ const HUB_NOTES = {
   hingeless: 'Flexures in place of the flap and lag hinges, given as an equivalent hinge offset and spring.',
   bearingless: 'A flexbeam also takes the pitch (no feathering bearing): equivalent hinge offset and spring.',
 };
+const BLADE_MODELS = [['rigid', 'Rigid'], ['elastic', 'Elastic']];
 const CONTROLS = [['collective_cyclic', 'Collective + cyclic'], ['collective', 'Collective only'], ['fixed', 'Fixed pitch (rpm)']];
 const ORANGE = '#FF8533';
 const CYAN = '#4CC9F0';
@@ -33,6 +34,8 @@ export function rotorHeadSections({ head, setHead, layout }) {
   const group = (name, key, value) => setHead({ ...head, [name]: { ...(head[name] || {}), [key]: value } });
   const tail = head.tail || {}, fb = head.flybar || {}, support = head.support || {};
   const teeter = head.hub_type === 'teetering';
+  const bs = head.blade_structure || {};
+  const elastic = bs.model === 'elastic';
   const hubLabel = HUB_TYPES.find(([id]) => id === head.hub_type)?.[1] || head.hub_type;
   const control = CONTROLS.find(([id]) => id === head.control)?.[1] || head.control;
   return [
@@ -52,6 +55,20 @@ export function rotorHeadSections({ head, setHead, layout }) {
       </>}
       <NumberInput label="Blade mass" unit="g" scale={1e-3} value={head.blade_mass_kg} onChange={(x) => set('blade_mass_kg', x)} placeholder="from the chord" />
       <NumberInput label="Hub above the CG" unit="mm" scale={1e-3} value={head.mast_height_m} onChange={(x) => set('mast_height_m', x)} placeholder="0.25 R" />
+    </> },
+    { id: 'blade_structure', label: 'Blade structure', tone: 'ok',
+      summary: elastic ? `elastic · ${bs.elements ?? 4} beam elements${[bs.flap_stiffness_nm2, bs.lag_stiffness_nm2, bs.torsion_stiffness_nm2].some((x) => x == null) ? ' · EI, GJ estimated' : ''}` : 'rigid blade (MBDyn)', content: <>
+      <Segmented label="Blade in MBDyn" value={elastic ? 'elastic' : 'rigid'} onChange={(x) => group('blade_structure', 'model', x)} options={BLADE_MODELS} />
+      <p className="m-0 text-xs text-nv-muted">{elastic ? 'Beam elements outboard of the pitch bearing: tip deflection, twist and the elastic flap, lag and torsion frequencies in the MBDyn check. Empty stiffnesses are estimated from a thin-walled carbon/epoxy section of the chord.'
+        : 'One rigid body on the hinges in the MBDyn check, as the closed form.'}</p>
+      {elastic && <>
+        <NumberInput label="Flapwise EI" unit="N·m²" value={bs.flap_stiffness_nm2} onChange={(x) => group('blade_structure', 'flap_stiffness_nm2', x)} placeholder="estimated" />
+        <NumberInput label="Chordwise EI" unit="N·m²" value={bs.lag_stiffness_nm2} onChange={(x) => group('blade_structure', 'lag_stiffness_nm2', x)} placeholder="estimated" />
+        <NumberInput label="Torsional GJ" unit="N·m²" value={bs.torsion_stiffness_nm2} onChange={(x) => group('blade_structure', 'torsion_stiffness_nm2', x)} placeholder="estimated" />
+        <NumberInput label="Mass per length" unit="g/m" scale={1e-3} value={bs.mass_per_length_kg_m} onChange={(x) => group('blade_structure', 'mass_per_length_kg_m', x)} placeholder="blade mass / span" />
+        <NumberInput label="Beam elements" unit="" value={bs.elements} onChange={(x) => group('blade_structure', 'elements', x == null ? 4 : Math.round(x))} placeholder="4" />
+        <NumberInput label="Structural damping" unit="%" scale={0.01} value={bs.damping_ratio ?? 0.01} onChange={(x) => group('blade_structure', 'damping_ratio', x ?? 0.01)} />
+      </>}
     </> },
     { id: 'pitch_control', label: 'Pitch control', tone: 'ok',
       summary: head.control === 'collective_cyclic' ? `swashplate ${head.servos} × ${formatValue(head.servo_spacing_deg, 3)}°` : control.toLowerCase(), content: <>
@@ -268,6 +285,13 @@ export function RotorHeadSide({ result }) {
       ['flapping time constant', v.flap_time_constant_s == null ? '—' : `${formatValue(v.flap_time_constant_s * 1000, 3)} ms`],
       ['flapping range', `${deg(v.flap_min_deg, 2)} … ${deg(v.flap_max_deg, 2)}`],
     ]} note="Rigid blade on an equivalent hinge (Padfield; Johnson): the aeroelastic run is MBDyn." />
+    {result.blade_structure && <KeyValues title="Elastic blade (MBDyn check)" rows={[
+      ...[['flapwise EI', 'flap_stiffness_nm2'], ['chordwise EI', 'lag_stiffness_nm2'], ['torsional GJ', 'torsion_stiffness_nm2']].map(([label, key]) =>
+        [label, `${formatValue(result.blade_structure[key], 3)} N·m²${result.blade_structure.estimated.includes(key) ? ' (estimated)' : ''}`]),
+      ['first elastic flap', `${formatValue(result.blade_structure.flap_elastic_per_rev, 3)} /rev`],
+      ['first elastic lag', `${formatValue(result.blade_structure.lag_elastic_per_rev, 3)} /rev`],
+      ['first torsion', `${formatValue(result.blade_structure.torsion_per_rev, 3)} /rev`],
+    ]} note="Uniform beam on its hinge, Southwell's formula with Rayleigh's coefficient (Southwell & Gough; Johnson)." />}
     {result.tail && <KeyValues title="Tail rotor" rows={[['thrust', `${formatValue(result.tail.thrust_n, 3)} N`], ['pitch', deg(result.tail.pitch_deg)],
       ['speed', `${formatValue(result.tail.rpm, 4)} rpm (×${formatValue(result.tail.gear_ratio, 3)})`], ['power', `${formatValue(result.tail.power_w, 3)} W · ${formatValue(result.tail.power_share_pct, 3)} %`]]} />}
     {result.forward_summary && <ForwardCard summary={result.forward_summary} />}

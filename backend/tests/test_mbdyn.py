@@ -435,3 +435,151 @@ def test_real_mbdyn_coaxial_rotors_share_the_weight():
         assert upper['thrust_n'] == pytest.approx(lower['thrust_n'], rel=1e-3)
         assert upper['torque_nm'] == pytest.approx(lower['torque_nm'], rel=1e-3)
         assert out['thrust_total_n'] == pytest.approx(MASS_KG * helicopter.G, rel=0.03)
+
+
+# ---------------------------------------------------------------- elastic blades
+ELASTIC_HEAD = {**HEAD, 'blade_structure': {'model': 'elastic'}}
+STIFF = {'model': 'elastic', 'flap_stiffness_nm2': 5e7, 'lag_stiffness_nm2': 2e9, 'torsion_stiffness_nm2': 7e7}
+SOFT = {'model': 'elastic', 'flap_stiffness_nm2': 5e4, 'lag_stiffness_nm2': 5e5}
+
+
+def test_elastic_deck_structure(tmp_path):
+    info = mbdyn_case.write(tmp_path, reference_rotor(), ELASTIC_HEAD, MASS_KG, 'single')
+    deck = (tmp_path / 'rotor.mbd').read_text()
+    st = helicopter.analyse(reference_rotor(), ELASTIC_HEAD, MASS_KG)['blade_structure']
+    # 4 aerodynamic elements and a root element from the pitch bearing (6 % R) to the first station (13 % R): 5 beam3 of
+    # 11 nodes a blade, the first the bearing node
+    stations = info['elastic']['stations_m']
+    assert stations[0] == pytest.approx(0.06 * R) and stations[1] == pytest.approx(0.13 * R, rel=1e-3) and stations[-1] == R
+    per_blade = 2 * (len(stations) - 1) + 1
+    assert per_blade == 11
+    assert control_count(deck, 'structural nodes') == len(re.findall(r'^\tstructural: ', deck, re.M)) == 2 + 4 * (2 + per_blade)
+    assert control_count(deck, 'beams') == len(re.findall(r'^\tbeam3: ', deck, re.M)) == 4 * 5
+    assert control_count(deck, 'rigid bodies') == len(re.findall(r'^\tbody: ', deck, re.M)) == 4 * per_blade
+    assert control_count(deck, 'aerodynamic elements') == len(re.findall(r'^\taerodynamic beam3: ', deck, re.M)) == 4 * 4
+    assert 'aerodynamic body' not in deck and 'nonlinear solver: newton raphson;' in deck
+    # the section law: EA, GA, GA practically rigid, GJ, flapwise EI, chordwise EI, damping proportional to the stiffness
+    law = re.search(r'linear viscoelastic generic, diag, ([^;]+?), proportional, ([\d.e+-]+),', deck)
+    numbers = [float(x) for x in law[1].split(',')]
+    rigid = 100 * max(st['flap_stiffness_nm2'], st['lag_stiffness_nm2'], st['torsion_stiffness_nm2']) / st['chord_m']**2
+    assert numbers == pytest.approx([rigid, rigid, rigid, st['torsion_stiffness_nm2'], st['flap_stiffness_nm2'], st['lag_stiffness_nm2']], rel=1e-9)
+    assert float(law[2]) == pytest.approx(2 * 0.01 / (st['flap_elastic_per_rev'] * RPM * math.pi / 30), rel=1e-9)
+    # integers beyond 2³¹ would overflow in MBDyn: every real carries a point or an exponent
+    assert not re.search(r'\b\d{10,}\b(?![.e])', law[1])
+    # lumped masses add up to the blade mass, blade 1 is bearing node 1109 then 1160…1169
+    masses = [float(x) for x in re.findall(r'^\tbody: 11\d\d, 11\d\d, ([\d.e+-]+),', deck, re.M)]
+    assert len(masses) == per_blade and sum(masses) == pytest.approx(BLADE_KG, rel=1e-9)
+    assert sum(info['elastic']['node_masses_kg']) == pytest.approx(BLADE_KG, rel=1e-9)
+    assert info['main']['labels']['rotors'][0]['blades'][0]['tip'] == 1169
+    assert 'structural: 1169, dynamic' in deck and deck.count('orientation description, orientation matrix') == 4 * 2
+    # the run without aerodynamics: mode-shaped kicks, finer steps for the highest measured mode
+    vacuum = (tmp_path / 'rotor_vacuum.mbd').read_text()
+    assert 'aerodynamic beam3' not in vacuum and 'couple: 1150' not in vacuum
+    kicks = info['vacuum']['labels']
+    assert set(kicks['kick']) == {'flap', 'lag'} and set(kicks['elastic_kick']) == {'flap', 'lag', 'torsion'}
+    assert [kicks['elastic_kick'][k]['blade'] for k in ('flap', 'lag', 'torsion')] == [2, 3, 0]
+    assert control_count(vacuum, 'forces') == len(re.findall(r'^\t(force|couple): ', vacuum, re.M))
+    highest = max(st['flap_elastic_per_rev'], st['lag_elastic_per_rev'], st['torsion_per_rev'])
+    assert info['vacuum']['steps_per_revolution'] == math.ceil(30 * highest)
+    assert info['outputs'] == ['rotor.out', 'rotor.jnt', 'rotor.rot', 'rotor_vacuum.out', 'rotor_vacuum.jnt', 'rotor.mov', 'rotor_vacuum.act']
+    # rigid decks do not change with the rigid model stated explicitly
+    mbdyn_case.write(tmp_path / 'a', reference_rotor(), HEAD, MASS_KG)
+    mbdyn_case.write(tmp_path / 'b', reference_rotor(), {**HEAD, 'blade_structure': {'model': 'rigid'}}, MASS_KG)
+    assert (tmp_path / 'a' / 'rotor.mbd').read_text() == (tmp_path / 'b' / 'rotor.mbd').read_text()
+    assert 'beam3' not in (tmp_path / 'a' / 'rotor.mbd').read_text()
+    with pytest.raises(mbdyn_case.MBDynCaseError, match='teetering'):
+        mbdyn_case.write(tmp_path / 't', reference_rotor(2), {**ELASTIC_HEAD, 'hub_type': 'teetering', 'precone_deg': 2.5}, 3000)
+
+
+def test_elastic_reader_helpers():
+    # a slow drift and a second mode around the measured one do not move the spectral peak
+    t = np.linspace(0, 2, 4001)
+    x = 5 * t**2 + np.sin(2 * math.pi * 30 * t) * np.exp(-t) + 0.3 * np.sin(2 * math.pi * 75 * t)
+    assert mbdyn_case._band_frequency(t, x, 28.0) == pytest.approx(30.0, rel=5e-3)
+    assert mbdyn_case._band_frequency(t, np.zeros_like(t), 28.0) is None
+    # tip deflection and twist from the bearing and tip node motion of a blade along +x
+    rot = np.eye(3)
+    twist = math.radians(2.0)
+    tip_rot = np.array([[1, 0, 0], [0, math.cos(twist), -math.sin(twist)], [0, math.sin(twist), math.cos(twist)]])
+    rows = {9: [[0.5, 0, 0, *rot.ravel()]] * 3, 69: [[8.0, -0.01, 0.2, *tip_rot.ravel()]] * 3, 1: [[0.4, 0, 0, *rot.ravel()]] * 3}
+    flap, lag, tw, beta = mbdyn_case.elastic_tip(rows, {'node': 9, 'tip': 69, 'flap': 1}, [0, 0, 0], 1, 3)
+    assert flap == pytest.approx([0.2] * 3) and lag == pytest.approx([0.01] * 3) and tw == pytest.approx([2.0] * 3)
+    assert beta == pytest.approx([math.degrees(math.asin(0.2 / math.hypot(7.6, 0.01, 0.2)))] * 3)
+
+
+def test_elastic_comparison_rows():
+    structure = helicopter.analyse(reference_rotor(), ELASTIC_HEAD, MASS_KG)['blade_structure']
+    result = {'flap_elastic_per_rev': 3.2, 'lag_elastic_per_rev': None, 'torsion_per_rev': 17.0, 'flap_frequency_per_rev': 1.03,
+              'tip_flap_m': -0.014, 'tip_lag_m': -0.002, 'tip_twist_deg': -0.04}
+    rows = {r['key']: r for r in mbdyn_rotor.elastic_rows(result, structure)}
+    assert rows['flap_elastic_per_rev']['closed_form'] == pytest.approx(structure['flap_elastic_per_rev'])
+    assert rows['lag_elastic_per_rev']['mbdyn'] is None and rows['lag_elastic_per_rev']['difference_pct'] is None
+    summary = mbdyn_rotor.elastic_summary(result, structure, RPM, R)
+    assert {m['key'] for m in summary['measured']} == {'flap_1', 'torsion_1', 'flap_hinge'}
+    assert summary['tip']['tip_flap_pct_radius'] == pytest.approx(-0.014 / R * 100)
+    assert any('first elastic lag not measured' in n for n in summary['notes'])
+    assert summary['fan'] == structure['fan'] and summary['properties']['estimated']
+
+
+def _real_run(tmp_path, head, case='hover', **options):
+    source = tmp_path / 'case'
+    info = mbdyn_case.write(source, reference_rotor(), head, MASS_KG, 'single', case=case, **options)
+    output = execute_adapter(MBDynAdapter(), AdapterConfiguration(Path(os.environ['NOVA_MBDYN'])),
+                             {'case_directory': str(source), 'case': case, 'elastic': 'elastic' in info}, tmp_path / 'runs')
+    out = mbdyn_case.results_from_texts(output['data']['texts'], json.loads(output['data']['info']))
+    shutil.rmtree(tmp_path / 'runs', ignore_errors=True)
+    return info, out
+
+
+@pytest.mark.skipif(not os.environ.get('NOVA_MBDYN'), reason='set NOVA_MBDYN to the mbdyn executable to run MBDyn')
+def test_real_mbdyn_stiff_elastic_blade_is_the_rigid_blade(tmp_path):
+    # a blade 100 times stiffer than the estimate: thrust, coning and flap frequency of the rigid blade (measured
+    # +0.4 %, −0.1 %, +0.1 %), no visible deflection, the elastic flap mode at the Southwell frequency
+    _, rigid = _real_run(tmp_path / 'r', HEAD)
+    info, stiff = _real_run(tmp_path / 's', {**HEAD, 'blade_structure': STIFF})
+    assert stiff['thrust_n'] == pytest.approx(rigid['thrust_n'], rel=0.02)
+    assert stiff['coning_deg'] == pytest.approx(rigid['coning_deg'], rel=0.03)
+    assert stiff['flap_frequency_per_rev'] == pytest.approx(rigid['flap_frequency_per_rev'], rel=0.01)
+    assert stiff['lag_frequency_per_rev'] == pytest.approx(rigid['lag_frequency_per_rev'], rel=0.02)
+    assert abs(stiff['tip_flap_m']) < 1e-4 * R * 10 and abs(stiff['tip_twist_deg']) < 0.01
+    assert stiff['flap_elastic_per_rev'] == pytest.approx(info['elastic']['flap_elastic_per_rev'], rel=0.03)
+    assert stiff['lag_elastic_per_rev'] is None and stiff['torsion_per_rev'] is None      # above 24/rev
+
+
+@pytest.mark.skipif(not os.environ.get('NOVA_MBDYN'), reason='set NOVA_MBDYN to the mbdyn executable to run MBDyn')
+def test_real_mbdyn_soft_elastic_blade_against_southwell(tmp_path):
+    # flapwise EI 10 times, chordwise 38 times softer than the estimate: the tip bends visibly and the first elastic
+    # flap, lag and torsion frequencies follow Southwell (measured −2.7 %, −1.3 %, −0.7 %)
+    info, soft = _real_run(tmp_path, {**HEAD, 'blade_structure': SOFT})
+    _, default = _real_run(tmp_path / 'd', ELASTIC_HEAD)
+    assert abs(soft['tip_flap_m']) > 1e-3 * R and abs(soft['tip_flap_m']) > abs(default['tip_flap_m'])
+    assert abs(soft['tip_lag_m']) > abs(default['tip_lag_m'])
+    for key in ('flap_elastic_per_rev', 'lag_elastic_per_rev', 'torsion_per_rev'):
+        assert soft[key] == pytest.approx(info['elastic'][key], rel=0.10)
+    # the blade carries the same weight share and keeps the closed-form coning within a few per cent
+    assert soft['thrust_n'] == pytest.approx(info['closed_form']['thrust_per_rotor_n'], rel=0.03)
+    assert soft['coning_deg'] == pytest.approx(info['closed_form']['coning_deg'], rel=0.05)
+    assert soft['flap_frequency_per_rev'] == pytest.approx(info['closed_form']['flap_frequency_per_rev'], rel=0.01)
+
+
+@pytest.mark.skipif(not os.environ.get('NOVA_MBDYN'), reason='set NOVA_MBDYN to the mbdyn executable to run MBDyn')
+def test_real_mbdyn_elastic_runner_and_small_rotor(integration_db, tmp_path):
+    configure(Path(os.environ['NOVA_MBDYN']))
+    out = mbdyn_rotor.run(reference_rotor(), ELASTIC_HEAD, MASS_KG, 'single', 1.225, {'case': 'cyclic', 'cyclic_deg': [0.0, 2.0],
+                                                                                    'revolutions': 6, 'trim': False})
+    rows = {r['key']: r for r in out['comparison']}
+    assert abs(rows['flapping_per_cyclic']['difference_pct']) < 8 and abs(rows['flap_elastic_per_rev']['difference_pct']) < 5
+    assert abs(rows['torsion_per_rev']['difference_pct']) < 5 and abs(rows['lag_elastic_per_rev']['difference_pct']) < 5
+    assert out['elastic']['tip']['tip_flap_m'] is not None and len(out['elastic']['measured']) == 5
+    assert 'elastic blades (4 three-node beam elements' in out['notes'][1]
+    # the default helicopter drone (hingeless, 18 000 rpm, 3 g blades) with the estimated section runs too
+    geometry, head, mass = small_drone_rotor()
+    head = {**head, 'blade_structure': {'model': 'elastic'}}
+    source = tmp_path / 'small'
+    info = mbdyn_case.write(source, geometry, head, mass, 'single')
+    output = execute_adapter(MBDynAdapter(), AdapterConfiguration(Path(os.environ['NOVA_MBDYN'])),
+                             {'case_directory': str(source), 'case': 'hover', 'elastic': True}, tmp_path / 'runs')
+    small = mbdyn_case.results_from_texts(output['data']['texts'], json.loads(output['data']['info']))
+    assert small['thrust_n'] == pytest.approx(info['closed_form']['thrust_per_rotor_n'], rel=0.08)
+    assert small['flap_elastic_per_rev'] == pytest.approx(info['elastic']['flap_elastic_per_rev'], rel=0.05)
+    shutil.rmtree(tmp_path / 'runs', ignore_errors=True)

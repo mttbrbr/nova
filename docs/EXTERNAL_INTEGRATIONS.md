@@ -285,7 +285,7 @@ The run is offered in **System → Rotor head → Aeroelastic check · MBDyn** a
 the `mbdyn_rotor` workflow block.
 
 Cases: hover, cyclic step, forward flight and ground resonance (hub on the
-landing-gear springs, pushed once). The model: rigid blades on flap and lag
+landing-gear springs, pushed once). The model: rigid (or elastic, below) blades on flap and lag
 hinges with springs and lag damper (teetering pair on one hinge), pitch imposed
 at the bearing with δ₃ coupling, strip-theory blade aerodynamics with a C81
 table written from the closed form's linear polar, uniform, Glauert or dynamic
@@ -313,8 +313,80 @@ fixed body, so a tail rotor would not change the rotor response. Its thrust and
 power are computed from the MBDyn torque with the closed-form tail model
 (`helicopter.tail_for_torque`) and added to the power balance.
 
-Not modelled: elastic blades, interaction between the rotors of a coaxial or
-tandem pair.
+Elastic blades (**Rotor head → Blade structure → Elastic**, `blade_structure`
+in the rotor head): outboard of the pitch bearing the rigid body becomes a string
+of MBDyn three-node `beam3` elements (a root element from the bearing to the first
+aerodynamic station when there is a gap, then `elements` equal elements, 4 by
+default, 2–10), with `aerodynamic beam3` elements on them; hinges, springs,
+stops, pitch drive and δ₃ are those of the rigid blade.
+
+- Section law `linear viscoelastic generic`, diagonal: EA = GA_y = GA_z =
+  100 max(EI, GJ)/c² (practically inextensible and rigid in shear), GJ,
+  flapwise EI (about the chord), chordwise EI; stiffness-proportional damping
+  with the given ratio (1 % by default) at the first elastic flap frequency.
+- The structural axes are those of the blade at the bearing (pitched by the
+  collective at 75 % R): the built-in twist turns the aerodynamic sections, not
+  the structural axes, so there is no flap–lag coupling from the twist. Elastic
+  axis, centre of mass and aerodynamic centre coincide (no chordwise offsets).
+- Inertia lumped on the nodes as the MBDyn manual suggests (each element cut at
+  ±ℓ/(2√3) from its mid node), uniform mass per length (the blade mass over the
+  span from the inner hinge, as the closed form), torsional inertia
+  i_θ = m' c²/24 per length; a thin section, so the inertia about the normal
+  axis carries i_θ (the propeller moment of the torsion mode). The lumped masses
+  add up to the blade mass.
+- Empty stiffnesses are estimated and the notes say so: a thin-walled elliptical
+  shell of the 75 % R chord, 12 % thick, wall 2 % of the chord, I = h∮y² ds,
+  torsion by Bredt–Batho J = 4A²h/p (Megson, *Aircraft Structures for
+  Engineering Students*), the wall a quasi-isotropic carbon/epoxy laminate of
+  T300/5208 (E₁ 181 GPa, E₂ 10.3 GPa, G₁₂ 7.17 GPa, ν₁₂ 0.28; Tsai & Hahn,
+  *Introduction to Composite Materials*, 1980) through the Tsai–Pagano
+  invariants: E 69.7 GPa, G 26.9 GPa. An E-glass/epoxy wall would be about
+  3.7 times softer. The section properties of the Structure section belong to
+  the propeller/rotor simulations, not to the drone version: they are not used.
+- With elastic blades the coning and the flapping harmonics are those of the
+  tip path (flap hinge to tip); the main run also gives the tip deflection (flap,
+  lag) from the straight line of the blade at the bearing and the tip twist,
+  from the node orientations (`.mov`, orientation matrices).
+- The run without aerodynamics kicks each mode with loads shaped as the closed-
+  form mode (mass × φ on every node; torsional inertia × φ for the torsion), the
+  hinge modes on blades 1 and 2, the elastic flap, lag and torsion on blades 3, 4
+  and 1 (fewer blades share them), at 30 steps per cycle of the highest measured
+  mode; the elastic frequencies come from the spectral peak of the beam moment
+  (`.act`) where the mode bends most. Modes above 24/rev are not measured.
+- Closed-form reference: Southwell's formula ω² = ω₀² + K Ω² (Southwell &
+  Gough, ARC R&M 766, 1921; Johnson, *Rotorcraft Aeromechanics*, 2013; Bielawa,
+  *Rotary Wing Structural Dynamics and Aeroelasticity*, 2006) with the
+  non-rotating frequency of the uniform beam from the hinge to the tip, pinned
+  with the hinge spring at the root (classical characteristic equation) and K by
+  Rayleigh's quotient with that mode shape and the centrifugal tension at the
+  hinge offset (1.193 for the first cantilever mode, 1 + 3/2 e/L for the rigid
+  hinge mode); lag ω² = ω₀² + (K − 1)Ω²; torsion ω₀ = (π/2)√(GJ/i_θ)/L,
+  ω² = ω₀² + Ω², clamped at the pitch bearing. The rotor head shows a fan plot
+  of these against the rotor speed with the 1–5/rev lines and the MBDyn points.
+- The beams need the full Newton–Raphson and initial derivatives as tight as
+  the residuals (with the modified Newton, or the looser derivatives tolerance
+  of the rigid case, a soft blade does not start).
+
+Measured on the reference rotor (4 elements, `NOVA_MBDYN` tests):
+
+| Case | MBDyn | Closed form / rigid blade |
+|---|---|---|
+| Estimated section (EI 5.2·10⁵, 1.9·10⁷, GJ 7.2·10⁵ N·m²) | flap 3.22, lag 12.13, torsion 16.95 /rev | Southwell 3.25, 12.24, 17.05 /rev (−0.8, −0.9, −0.6 %) |
+| same, hover | tip −14 mm flap, −1.7 mm lag, −0.04° twist; thrust +1.0 %, tip-path coning +1.7 % | closed form |
+| Stiff blade (EI 5·10⁷ / 2·10⁹, GJ 7·10⁷) against the rigid blade | thrust +0.4 %, coning −0.1 %, flap frequency +0.1 %, lag frequency −0.1 % | rigid MBDyn run |
+| Soft blade (EI 5·10⁴ / 5·10⁵) | flap 2.61, lag 3.09, torsion 16.94 /rev; tip −17.7 mm flap, +5.0 mm lag | Southwell 2.68, 3.13, 17.05 (−2.7, −1.3, −0.7 %) |
+| Default drone rotor (hingeless, 18 000 rpm), estimated | flap 4.83, torsion 13.32 /rev (lag 24/rev not measured) | Southwell 4.85, 13.39 |
+
+Southwell with Rayleigh's K overestimates the higher modes of soft blades (the
+pinned blade's first elastic mode tends to √6 = 2.45/rev as EI → 0, Rayleigh
+gives √6.4). Rigid decks are byte-for-byte those of the rigid-only writer.
+
+Not modelled: interaction between the rotors of a coaxial or tandem pair. With
+elastic blades: chordwise offsets of the elastic axis, centre of mass and
+aerodynamic centre, structural twist and flap–lag–torsion coupling of the
+section, non-uniform blades (mass and stiffness are uniform), control-system
+(pitch-link) flexibility, elastic blades on a teetering hub, unsteady airfoil
+aerodynamics.
 
 ### Local installation used for qualification
 

@@ -23,8 +23,14 @@ Model (syntax from the MBDyn input manual, ``manual/input``, and the ``tests/aer
 - inflow: MBDyn's rotor ``induced velocity`` element, uniform momentum inflow (or Glauert, or Pitt–Peters dynamic inflow);
   no tip loss, no interference between the rotors of a coaxial or tandem pair (each rotor has its own inflow).
 
+- elastic blades (``blade_structure.model = 'elastic'`` of the rotor head): outboard of the pitch bearing the rigid body
+  becomes a string of ``beam3`` elements with lumped nodal bodies and ``aerodynamic beam3`` elements (see "elastic blade"
+  below); hinges, springs, stops, pitch drive and δ₃ unchanged. Coning and flapping are then those of the tip path (flap
+  hinge to tip), and the main run also gives the tip deflection and twist.
+
 A second, aerodynamics-free run (``rotor_vacuum.mbd``) kicks one blade in flap and another in lag and measures the
-rotating natural frequencies ν_β and ν_ζ (per rev) from the free response.
+rotating natural frequencies ν_β and ν_ζ (per rev) from the free response; with elastic blades also the first elastic
+flap, lag and torsion frequencies, each blade kicked with loads shaped as the closed-form mode.
 
 Azimuth ψ is measured from +x in the direction of rotation (ψ = 0 over the tail with x pointing aft, Johnson's
 convention); the free stream of the forward-flight case blows along +x. Rotor axis +z.
@@ -52,6 +58,12 @@ class MBDynCaseError(ValueError):
 # ---------------------------------------------------------------- formatting helpers
 def _f(x):
     return f'{float(x):.10g}'
+
+
+def _real(x):
+    """A real literal MBDyn does not read as an integer (integers overflow beyond 2³¹)."""
+    text = _f(x)
+    return text if any(ch in text for ch in '.en') else text + '.'
 
 
 def _v(vec):
@@ -169,7 +181,8 @@ def _model(rotor, head, mass_kg, layout, density, closed):
             'precone': math.radians(geometry['precone_deg']), 'collective': math.radians(values['collective_hover_deg']),
             'delta3': math.radians(float(h.get('delta3_deg') or 0.0)), 'rotors': _rotors(layout, geometry, R),
             'mass': float(mass_kg), 'density': float(density), 'layout': layout,
-            'stops': None if teeter else (math.radians(float(h['flap_stop_down_deg'])), math.radians(float(h['flap_stop_up_deg'])))}
+            'stops': None if teeter else (math.radians(float(h['flap_stop_down_deg'])), math.radians(float(h['flap_stop_up_deg']))),
+            'structure': closed.get('blade_structure')}
 
 
 # Flap stops: a dead-band spring on the flap hinge, zero between the stops, STOP_STIFFNESS × I_β Ω² outside them (a
@@ -209,6 +222,186 @@ def _blade_frames(psi0, sign, precone):
     return {'radial': radial, 'lead': lead, 'up': up, 'flap': flap_axis, 'lag': -sign * up, 'pitch': sign * radial}
 
 
+# ---------------------------------------------------------------- elastic blade
+# Outboard of the pitch bearing the blade is a string of 3-node ``beam3`` elements (finite-volume beam, MBDyn input manual
+# "Three-node beam element"): a root element from the bearing to the start of the aerodynamic blade when there is a gap,
+# then `elements` equal elements to the tip, each with an ``aerodynamic beam3`` element (the chord and twist of the stations
+# along it). Section law ``linear (visco)elastic generic``, diagonal: EA, GA_y, GA_z = AXIAL_STIFFNESS max(EI, GJ) / c²
+# (practically inextensible and rigid in shear), GJ, EI flapwise (about the chord, section axis 2), EI chordwise (axis 3);
+# stiffness-proportional damping with the ratio ζ at the first elastic flap frequency (viscosity = 2ζ/ω · stiffness).
+# The section axes are those of the blade at the bearing, pitched by the collective at 75 % R: the built-in twist turns the
+# aerodynamic sections, not the structural axes (no flap–lag coupling from the twist). Inertia lumped on the nodes as the
+# manual suggests: each element cut at ±ℓ/(2√3) from its mid node into three rigid chunks of the uniform blade (mass m' per
+# length, torsional inertia i_θ = m' c²/24 per length as the rigid blade); the blade inboard of the bearing (between the
+# hinges) on the bearing node. A thin section: the chunk inertia about the chord axis has no thickness term, about the
+# normal axis it adds i_θ (the propeller moment of the torsion mode).
+AXIAL_STIFFNESS = 100.0
+ELASTIC_STEPS_PER_CYCLE = 30          # vacuum run: time steps per cycle of the highest measured elastic mode
+ELASTIC_MAX_PER_REV = 24.0            # modes above it are not measured (more than 720 steps a revolution)
+ELASTIC_KICK_TIP = 0.002              # elastic kick: ≈ 0.2 % R of tip amplitude, 0.5° of tip twist
+ELASTIC_KICK_TWIST = math.radians(0.5)
+
+
+def elastic_stations(m):
+    """Element edges (radii along the coned blade) and whether each element carries aerodynamics."""
+    st, R = m['structure'], m['R']
+    outer = st['beam_root_m']
+    start = max(float(m['r'][0]), outer)
+    edges = list(np.linspace(start, R, st['elements'] + 1))
+    if start - outer > 0.02 * (R - outer):
+        return [outer] + edges, [False] + [True] * st['elements']
+    edges[0] = outer
+    return edges, [True] * st['elements']
+
+
+def elastic_nodes(m):
+    """Radii of the beam nodes (the first is the pitch bearing) and the lumped inertia of each: mass, centre radius, and
+    the inertia about the centre for the bending rotations (span distribution) and the torsion (i_θ)."""
+    st = m['structure']
+    edges, _ = elastic_stations(m)
+    radii = [edges[0]]
+    for a, b in zip(edges[:-1], edges[1:]):
+        radii += [(a + b) / 2, b]
+    chunks = {j: [] for j in range(len(radii))}
+    inner, outer = st['mass_root_m'], edges[0]
+    if outer - inner > 1e-12:
+        chunks[0].append(((inner + outer) / 2, outer - inner))
+    for e, (a, b) in enumerate(zip(edges[:-1], edges[1:])):
+        ell = b - a
+        end = ell * (1 - 1 / math.sqrt(3)) / 2
+        chunks[2 * e].append((a + end / 2, end))
+        chunks[2 * e + 1].append(((a + b) / 2, ell / math.sqrt(3)))
+        chunks[2 * e + 2].append((b - end / 2, end))
+    mass, i_theta = st['mass_per_length_kg_m'], st['torsion_inertia_kg_m']
+    out = []
+    for j, s in enumerate(radii):
+        total = sum(length for _, length in chunks[j]) * mass
+        centre = sum(c * length for c, length in chunks[j]) * mass / total
+        bending = sum(mass * length * (length**2 / 12 + (c - centre)**2) for c, length in chunks[j])
+        torsion = sum(i_theta * length for _, length in chunks[j])
+        out.append({'radius_m': s, 'mass_kg': total, 'centre_m': centre, 'bending_kg_m2': bending, 'torsion_kg_m2': torsion})
+    return out
+
+
+def section_law(m):
+    """The 6×6 diagonal section law of the beam elements."""
+    st = m['structure']
+    chord = st['chord_m']
+    ei_f, ei_l, gj = st['flap_stiffness_nm2'], st['lag_stiffness_nm2'], st['torsion_stiffness_nm2']
+    rigid = AXIAL_STIFFNESS * max(ei_f, ei_l, gj) / chord**2
+    diag = 'diag, ' + ', '.join(_real(x) for x in (rigid, rigid, rigid, gj, ei_f, ei_l))
+    if st['damping_ratio'] > 0:
+        omega_ref = st['flap_elastic_per_rev'] * m['omega']
+        return f'linear viscoelastic generic, {diag}, proportional, {_real(2 * st["damping_ratio"] / omega_ref)}'
+    return f'linear elastic generic, {diag}'
+
+
+def _mode(m, key):
+    return next(x for x in m['structure']['modes'] if x['key'] == key)
+
+
+def _shape_at(mode, radii):
+    """Closed-form mode shape (bending: ``helicopter.mode_shape``; torsion: sin(π ξ / 2)) at radii along the blade."""
+    xi = np.clip((np.asarray(radii, float) - mode['root_m']) / mode['length_m'], 0.0, 1.0)
+    return np.sin(math.pi / 2 * xi) if mode['kind'] == 'torsion' else helicopter.mode_shape(mode, xi)
+
+
+def _measure_point(mode, edges):
+    """(element index, evaluation point 0/1) where the mode bends (or twists) most: its moment is the measured signal."""
+    s = np.linspace(mode['root_m'], mode['root_m'] + mode['length_m'], 801)
+    phi = _shape_at(mode, s)
+    measure = np.abs(np.gradient(phi, s)) if mode['kind'] == 'torsion' else np.abs(np.gradient(np.gradient(phi, s), s))
+    measure[:5] = measure[5]       # the finite differences at the ends
+    measure[-5:] = 0.0
+    best = None
+    for e, (a, b) in enumerate(zip(edges[:-1], edges[1:])):
+        for p, x in enumerate(((a + b) / 2 - (b - a) / (2 * math.sqrt(3)), (a + b) / 2 + (b - a) / (2 * math.sqrt(3)))):
+            value = float(np.interp(x, s, measure))
+            if best is None or value > best[0]:
+                best = (value, e, p)
+    return best[1], best[2]
+
+
+# Free-response kicks of the run without aerodynamics, on rotor 1: loads on every beam node shaped as the closed-form mode
+# (mass × φ, torsional inertia × φ for the torsion), nearly orthogonal to the other modes: (mode, family, blade). The hinge
+# modes on the first (flap) and second (lag) blades, the elastic flap mode on the third blade (else the first), the
+# elastic lag mode on the fourth (else the third, else the second), the torsion on the first.
+KICK_FAMILIES = {'flap': ('force', (0.0, 0.0, 1.0), 100000), 'lag': ('force', (0.0, 1.0, 0.0), 200000),
+                 'torsion': ('couple', (1.0, 0.0, 0.0), 300000)}
+
+
+def elastic_kicks(blades, lag):
+    out = [('flap_hinge', 'flap', 0)] + ([('lag_hinge', 'lag', 1)] if lag else [])
+    out += [('flap_1', 'flap', 2 if blades > 2 else 0), ('lag_1', 'lag', 3 if blades > 3 else 2 if blades > 2 else 1),
+            ('torsion_1', 'torsion', 0)]
+    return out
+
+
+def _elastic_blade(m, *, k, i, b0, sign, centre, fr, lead, W, aero, gauss, kick, period):
+    """Nodes, bodies, beams, aerodynamic beams and kick loads of one elastic blade; returns the deck lines by section and
+    the labels the reader needs."""
+    edges, aerodynamic = elastic_stations(m)
+    lumped = elastic_nodes(m)
+    labels = [b0 + 9] + [b0 + 60 + j for j in range(len(lumped) - 1)]
+    frame = _frame(fr['pitch'], lead)
+    lines = {'nodes': [], 'bodies': [], 'beams': [], 'aero': [], 'forces': []}
+    for j, (label, lump) in enumerate(zip(labels, lumped)):
+        x = centre + lump['radius_m'] * fr['radial']
+        description = ', orientation description, orientation matrix' if j in (0, len(labels) - 1) else ''
+        if j:
+            lines['nodes'].append(f'\tstructural: {label}, dynamic, {_v(x)}, {frame}{description}, {_v(np.cross(W, x - centre))}, {_v(W)};')
+        offset = sign * (lump['centre_m'] - lump['radius_m'])
+        jt, jb = lump['torsion_kg_m2'], lump['bending_kg_m2']
+        lines['bodies'].append(f'\tbody: {label}, {label}, {_real(lump["mass_kg"])}, {_real(offset)}, 0., 0., diag, '
+                               f'{_real(jt)}, {_real(jb)}, {_real(jb + jt)};')
+    section = f'reference, global, 1, {_v(fr["radial"])}, 2, {_v(lead)}'
+    law = section_law(m)
+    shapes = _segments(m['r'], m['c'], m['twist'], edges[1] if not aerodynamic[0] else edges[0], m['R'], sum(aerodynamic), 1)
+    beams = []
+    for e in range(len(edges) - 1):
+        label = b0 + 40 + e
+        n1, n2, n3 = labels[2 * e], labels[2 * e + 1], labels[2 * e + 2]
+        lines['beams'].append(f'\tbeam3: {label},\n\t\t{n1}, null, {n2}, null, {n3}, null,\n\t\t{section},\n\t\t{law},\n\t\tsame, same;')
+        beams.append(label)
+        if aero is not None and aerodynamic[e]:
+            _, _, chord, tw = shapes[e - (0 if aerodynamic[0] else 1)]
+            surface = 'null, 1, 0., 1., 0., 3, 1., 0., 0.'
+            lines['aero'].append(f'\taerodynamic beam3: {b0 + 20 + e}, {label}, induced velocity, {k + 1},\n'
+                                 f'\t\t{surface},\n\t\t{surface},\n\t\t{surface},\n\t\t{_shape(chord)},\n\t\tconst, 0., const, 0.,\n'
+                                 f'\t\t{_shape(tw)},\n\t\t{gauss}, c81, 1;')
+    out = {'nodes': labels, 'tip': labels[-1], 'beams': beams}
+    if kick and k == 0:
+        loads = {}
+        for key, family, blade in elastic_kicks(m['N'], m['lag']):
+            if blade != i:
+                continue
+            mode = _mode(m, key)
+            nu = mode['rotating_per_rev']
+            if nu > ELASTIC_MAX_PER_REV:
+                continue
+            duration = period / (8 * max(nu, 1.0))
+            phi = _shape_at(mode, [x['radius_m'] for x in lumped])
+            amplitude = (ELASTIC_KICK_TWIST if family == 'torsion' else math.radians(1.0) * mode['length_m'] if key.endswith('hinge')
+                         else ELASTIC_KICK_TIP * m['R'])
+            rate = nu * m['omega'] * amplitude
+            for j, (lump, p) in enumerate(zip(lumped, phi)):
+                load = (lump['torsion_kg_m2'] if family == 'torsion' else lump['mass_kg']) * p * rate / duration
+                if abs(load) > 1e-12:
+                    loads.setdefault((family, j), []).append(f'double step, 0., {_real(duration)}, {_real(load)}, 0.')
+            kicked = {'end_time_s': duration, 'estimate_per_rev': nu}
+            if not key.endswith('hinge'):
+                element, point = _measure_point(mode, edges)
+                kicked.update(beam=beams[element], column={'flap': 6, 'lag': 7, 'torsion': 5}[family] + 6 * point,
+                              radius_m=(edges[element] + edges[element + 1]) / 2)
+            out.setdefault('kicks', {})[key] = kicked
+        for (family, j), drives in sorted(loads.items()):
+            kind, direction, base = KICK_FAMILIES[family]
+            drive = drives[0] if len(drives) == 1 else f'array, {len(drives)}, ' + ', '.join(drives)
+            where = '' if kind == 'couple' else ' position, null,'
+            lines['forces'].append(f'\t{kind}: {base + labels[j]}, follower, {labels[j]},{where} single, {_v(direction)}, {drive};')
+    return lines, out
+
+
 def _deck(m, *, case, aero, revolutions, steps, cyclic, inflow, gauss, labels, forward_speed, kick):
     """One MBDyn input file; `aero` maps every rotor to its aerodynamic segments (None: no aerodynamics); `labels`
     collects the node and joint labels the reader needs."""
@@ -217,7 +410,8 @@ def _deck(m, *, case, aero, revolutions, steps, cyclic, inflow, gauss, labels, f
     dt = period / steps
     final = revolutions * period
     support = case == 'ground_resonance' and aero is not None
-    nodes, bodies, joints, forces, aero_lines, rotors_lines = [], [], [], [], [], []
+    nodes, bodies, joints, forces, aero_lines, rotors_lines, beams = [], [], [], [], [], [], []
+    elastic = m.get('structure') is not None
     count = {'static': 0, 'dynamic': 0, 'bodies': 0, 'joints': 0, 'aero': 0, 'forces': 0}
 
     def node(label, kind, x, frame, v, w):
@@ -307,16 +501,36 @@ def _deck(m, *, case, aero, revolutions, steps, cyclic, inflow, gauss, labels, f
             bnode = b0 + 9
             p0 = collective + th1c * math.cos(psi0) + th1s * math.sin(psi0)
             lead_p = _rotate(fr['lead'], fr['pitch'], p0)
-            node(bnode, 'dynamic', point, _frame(fr['pitch'], lead_p), np.cross(W, point - centre), W)
+            described = ', orientation description, orientation matrix' if elastic else ''
+            node(bnode, 'dynamic', point, _frame(fr['pitch'], lead_p) + described, np.cross(W, point - centre), W)
             blade['node'] = bnode
-            # the uniform blade from the inner hinge to the tip
             outer = float(np.dot(point - centre, fr['radial']))
-            length = R - m['inner']
-            xc = (m['inner'] + R) / 2
-            j_cg = mb * length**2 / 12
-            j_t = mb * float(np.interp(0.75 * R, m['r'], m['c']))**2 / 24
-            bodies.append(f'\tbody: {bnode}, {bnode}, {_f(mb)}, {_f(sign * (xc - outer))}, 0., 0., diag, {_f(j_t)}, {_f(j_cg)}, {_f(j_cg)};')
-            count['bodies'] += 1
+            if elastic:
+                # beam elements outboard of the bearing
+                lines, beam = _elastic_blade(m, k=k, i=i, b0=b0, sign=sign, centre=centre, fr=fr, lead=lead_p, W=W, aero=aero,
+                                             gauss=gauss, kick=kick, period=period)
+                nodes += lines['nodes']
+                bodies += lines['bodies']
+                beams += lines['beams']
+                aero_lines += lines['aero']
+                forces += lines['forces']
+                count.update(dynamic=count['dynamic'] + len(lines['nodes']), bodies=count['bodies'] + len(lines['bodies']),
+                             aero=count['aero'] + len(lines['aero']), forces=count['forces'] + len(lines['forces']))
+                kicks = beam.pop('kicks', {})
+                blade.update(beam)
+                for key, data in kicks.items():
+                    if key.endswith('hinge'):
+                        labels.setdefault('kick', {})[key[:-6]] = {'rotor': k, 'blade': i, **data}
+                    else:
+                        labels.setdefault('elastic_kick', {})[key[:-2]] = {'rotor': k, 'blade': i, **data}
+            else:
+                # the uniform blade from the inner hinge to the tip
+                length = R - m['inner']
+                xc = (m['inner'] + R) / 2
+                j_cg = mb * length**2 / 12
+                j_t = mb * float(np.interp(0.75 * R, m['r'], m['c']))**2 / 24
+                bodies.append(f'\tbody: {bnode}, {bnode}, {_f(mb)}, {_f(sign * (xc - outer))}, 0., 0., diag, {_f(j_t)}, {_f(j_cg)}, {_f(j_cg)};')
+                count['bodies'] += 1
             # pitch bearing: total joint, θ about the pitch axis, the other rotations and the displacements locked
             pitch = (f'string, "{_f(collective)} + {_f(th1c)}*cos({_f(omega)}*Time + {_f(psi0)}) '
                      f'+ {_f(th1s)}*sin({_f(omega)}*Time + {_f(psi0)})"')
@@ -332,14 +546,14 @@ def _deck(m, *, case, aero, revolutions, steps, cyclic, inflow, gauss, labels, f
                   f'rotation orientation, reference, node, eye,\n\t\tposition constraint, active, active, active, null,\n'
                   f'\t\torientation constraint, active, active, active, component, {pitch}, const, 0., const, 0.;')
             blade['pitch'] = b0 + 8
-            if aero is not None:
+            if aero is not None and not elastic:
                 for s_i, (mid, span, chord, tw) in enumerate(aero[k]):
                     aero_lines.append(
                         f'\taerodynamic body: {b0 + 20 + s_i}, {bnode}, induced velocity, {k + 1},\n'
                         f'\t\t{_f(sign * (mid - outer))}, 0., 0., 1, 0., 1., 0., 3, 1., 0., 0.,\n\t\t{_f(span)},\n'
                         f'\t\t{_shape(chord)},\n\t\tconst, 0., const, 0.,\n\t\t{_shape(tw)},\n\t\t{gauss}, c81, 1;')
                     count['aero'] += 1
-            if kick and k == 0 and i < 2 and (i == 0 or m['lag']):
+            if kick and k == 0 and i < 2 and (i == 0 or m['lag']) and not elastic:
                 # free-response kick: blade 1 in flap, blade 2 in lag (a follower couple about the hinge axis in the blade
                 # frame), an impulse giving ≈ 1° of response at the closed-form frequency
                 which = 'flap' if i == 0 else 'lag'
@@ -371,6 +585,8 @@ def _deck(m, *, case, aero, revolutions, steps, cyclic, inflow, gauss, labels, f
 
     control = [f'\tstructural nodes: {count["static"] + count["dynamic"]};', f'\trigid bodies: {count["bodies"]};',
                f'\tjoints: {count["joints"]};']
+    if beams:
+        control.append(f'\tbeams: {len(beams)};')
     if count['forces']:
         control.append(f'\tforces: {count["forces"]};')
     if aero is not None:
@@ -391,12 +607,16 @@ def _deck(m, *, case, aero, revolutions, steps, cyclic, inflow, gauss, labels, f
             'begin: data;', '\tproblem: initial value;', 'end: data;', '',
             'begin: initial value;', '\tinitial time: 0.;', f'\tfinal time: {_f(final)};', f'\ttime step: {_f(dt)};',
             '\tmethod: ms, .6;', f'\ttolerance: {_f(tolerance)};', '\tmax iterations: 50;',
-            '\tderivatives coefficient: auto;', f'\tderivatives tolerance: {_f(DERIVATIVES_TOLERANCE * scale)};',
-            '\tderivatives max iterations: 20;', '\tnonlinear solver: newton raphson, modified, 4;',
+            # elastic blades: the initial accelerations as tight as the residuals, else a soft blade starts far from them
+            '\tderivatives coefficient: auto;',
+            f'\tderivatives tolerance: {_f((RESIDUAL_TOLERANCE if elastic else DERIVATIVES_TOLERANCE) * scale)};',
+            '\tderivatives max iterations: 20;',
+            # the beams need the full Newton–Raphson (the modified one, Jacobian every 4 iterations, diverges on them)
+            f'\tnonlinear solver: newton raphson{"" if elastic else ", modified, 4"};',
             '\tlinear solver: naive, colamd, mt, 1, pivot factor, 1e-6;', '\tthreads: disable;', 'end: initial value;', '',
             'begin: control data;', *control, 'end: control data;', '',
             'begin: nodes;', *nodes, 'end: nodes;', '',
-            'begin: elements;', *air, *stops, *joints, *bodies, *forces, *rotors_lines, *aero_lines, 'end: elements;', '']
+            'begin: elements;', *air, *stops, *joints, *bodies, *beams, *forces, *rotors_lines, *aero_lines, 'end: elements;', '']
     return '\n'.join(text), {'time_step_s': dt, 'final_time_s': final, 'period_s': period, 'steps_per_revolution': steps,
                              'revolutions': revolutions}
 
@@ -435,6 +655,9 @@ def write(directory, rotor, head, mass_kg, layout='single', *, density=1.225, ca
         m['collective'] = math.radians(float(collective_deg))
     if case == 'ground_resonance' and not m['lag']:
         raise MBDynCaseError('Ground resonance needs a lag hinge (or an equivalent lag spring): this rotor is stiff in-plane')
+    elastic = m['structure'] is not None
+    if elastic and m['teeter']:
+        raise MBDynCaseError('Elastic blades are not available on a teetering hub: choose rigid blades')
     h = m['h']
     forward = float(h.get('forward_speed_m_s') or 0.0) if case == 'forward' else 0.0
     root = float(m['r'][0])
@@ -442,9 +665,17 @@ def write(directory, rotor, head, mass_kg, layout='single', *, density=1.225, ca
     directory.mkdir(parents=True, exist_ok=True)
     aero = {k: _segments(m['r'], m['c'], m['twist'], root, m['R'], int(segments), sign) for k, (_, sign) in enumerate(m['rotors'])}
     decks = {}
+    vacuum_steps = steps
+    if elastic:
+        # the vacuum run resolves the highest measured elastic mode with ELASTIC_STEPS_PER_CYCLE steps a cycle
+        st = m['structure']
+        highest = max([x for x in (st['flap_elastic_per_rev'], st['lag_elastic_per_rev'], st['torsion_per_rev']) if x <= ELASTIC_MAX_PER_REV],
+                      default=0.0)
+        vacuum_steps = min(720, max(steps, math.ceil(ELASTIC_STEPS_PER_CYCLE * highest)))
     for name, use_aero, revs in ((MAIN, True, revolutions), (VACUUM, False, VACUUM_REVOLUTIONS)):
         labels = {}
-        text, timing = _deck(m, case=case if use_aero else 'vacuum', aero=aero if use_aero else None, revolutions=revs, steps=steps,
+        text, timing = _deck(m, case=case if use_aero else 'vacuum', aero=aero if use_aero else None, revolutions=revs,
+                             steps=steps if use_aero else vacuum_steps,
                              cyclic=cyclic, inflow=inflow, gauss=int(gauss_points), labels=labels, forward_speed=forward, kick=not use_aero)
         (directory / f'{name}.mbd').write_text(text)
         decks[name] = {**timing, 'labels': labels}
@@ -461,15 +692,26 @@ def write(directory, rotor, head, mass_kg, layout='single', *, density=1.225, ca
                                                   'lag_frequency_per_rev', 'flapping_per_cyclic', 'blade_pitch_hover_deg',
                                                   'flap_phase_lag_deg', 'longitudinal_flapping_deg', 'lateral_flapping_deg',
                                                   'collective_hover_deg', 'lock_number', 'lag_damping_ratio', 'hover_power_w')}}
-    info['outputs'] = output_files(case)
+    if elastic:
+        st = m['structure']
+        info['elastic'] = {key: st[key] for key in ('flap_stiffness_nm2', 'lag_stiffness_nm2', 'torsion_stiffness_nm2', 'mass_per_length_kg_m',
+                                                    'torsion_inertia_kg_m', 'elements', 'damping_ratio', 'estimated', 'beam_root_m',
+                                                    'flap_elastic_per_rev', 'lag_elastic_per_rev', 'torsion_per_rev')}
+        info['elastic'].update(axial_stiffness_n=AXIAL_STIFFNESS * max(st['flap_stiffness_nm2'], st['lag_stiffness_nm2'],
+                                                                       st['torsion_stiffness_nm2']) / st['chord_m']**2,
+                               stations_m=elastic_stations(m)[0], node_masses_kg=[x['mass_kg'] for x in elastic_nodes(m)])
+    info['outputs'] = output_files(case, elastic)
     (directory / INFO).write_text(json.dumps(info, indent=1))
     return info
 
 
 # ---------------------------------------------------------------- output reader
-def output_files(case):
-    """The output files the runs of this case produce (the ground-resonance run also needs the node motion)."""
+def output_files(case, elastic=False):
+    """The output files the runs of this case produce (the ground-resonance run and the elastic blade also need the node
+    motion, the elastic blade the beam forces of the run without aerodynamics)."""
     files = [f'{MAIN}.out', f'{MAIN}.jnt', f'{MAIN}.rot', f'{VACUUM}.out', f'{VACUUM}.jnt']
+    if elastic:
+        return files + [f'{MAIN}.mov', f'{VACUUM}.act']
     return files + [f'{MAIN}.mov'] if case == 'ground_resonance' else files
 
 
@@ -539,6 +781,61 @@ def _growth(t, x, window):
     return float(slope)
 
 
+def _band_frequency(t, x, estimate_hz):
+    """Frequency (Hz) of the mode near `estimate_hz` in a free response that holds others and a slow drift: the peak of
+    the spectrum (cubic trend removed, Hann window, zero-padded 16 times, parabolic interpolation of the log magnitude)
+    between 0.55 and 1.8 times the estimate."""
+    x = np.asarray(x, float)
+    if len(x) < 16 or not np.any(x - np.mean(x)):
+        return None
+    s = (t - t[0]) / (t[-1] - t[0])
+    x = x - np.polyval(np.polyfit(s, x, 3), s)
+    size = 16 * len(x)
+    spectrum = np.abs(np.fft.rfft(x * np.hanning(len(x)), size))
+    f = np.fft.rfftfreq(size, (t[-1] - t[0]) / (len(t) - 1))
+    band = np.nonzero((f >= 0.55 * estimate_hz) & (f <= 1.8 * estimate_hz))[0]
+    if len(band) < 3:
+        return None
+    i = band[np.argmax(spectrum[band])]
+    if i in (band[0], band[-1]) or spectrum[i] <= 0:
+        return None
+    a, b, c = np.log(spectrum[i - 1:i + 2] + 1e-300)
+    shift = 0.5 * (a - c) / (a - 2 * b + c)
+    return float(f[i] + shift * (f[1] - f[0]))
+
+
+def _rows(rows, label, first, last, count):
+    """Columns first..last (1-based, the label being column 1) of a label over the last `count` steps, as an array."""
+    data = rows.get(label)
+    if not data or len(data) < count:
+        raise MBDynCaseError(f'MBDyn output misses node {label}')
+    return np.array([row[first - 2:last - 1] for row in data[-count:]])
+
+
+def elastic_tip(nodes, blade, centre, sign, count):
+    """Tip motion of an elastic blade over the last `count` steps from the node motion (.mov, orientation matrices of the
+    bearing and tip nodes): flap (up) and lag (against the rotation) deflection of the tip from the straight line of the
+    blade at the bearing, tip twist (nose up) against the bearing, and the tip-path flap angle from the flap hinge."""
+    xb, rb = _rows(nodes, blade['node'], 2, 4, count), _rows(nodes, blade['node'], 5, 13, count).reshape(-1, 3, 3)
+    xt, rt = _rows(nodes, blade['tip'], 2, 4, count), _rows(nodes, blade['tip'], 5, 13, count).reshape(-1, 3, 3)
+    hinge = _rows(nodes, blade['flap'], 2, 4, count) if blade.get('flap') else np.tile(np.asarray(centre, float), (count, 1))
+    z = np.array([0.0, 0.0, 1.0])
+    flap, lag, twist = [], [], []
+    for p, q, tip, r_t in zip(xb, rb, xt, rt):
+        a = sign * q[:, 0]                       # the blade span (outwards) at the bearing
+        up = z - np.dot(z, a) * a
+        up /= np.linalg.norm(up)
+        lead = sign * np.cross(up, a)
+        d = tip - p
+        flap.append(float(np.dot(d, up)))
+        lag.append(float(-np.dot(d, lead)))
+        rel = q.T @ r_t
+        twist.append(math.degrees(math.atan2(rel[2, 1], rel[1, 1])))
+    arm = xt - hinge
+    beta = np.degrees(np.arcsin(arm @ z / np.linalg.norm(arm, axis=1)))
+    return np.array(flap), np.array(lag), np.array(twist), beta
+
+
 def results_from_texts(texts, info):
     """Means and flapping harmonics over the last revolution of the main run, natural frequencies of the vacuum run and,
     for ground resonance, the growth rate of the body–lag motion after the push."""
@@ -552,12 +849,14 @@ def results_from_texts(texts, info):
     t = times[-window:]
     precone = info['precone_deg']
     rotors = []
+    elastic = info.get('elastic')
+    nodes = _table(texts[f'{MAIN}.mov']) if elastic and f'{MAIN}.mov' in texts else None
     for rotor in main['labels']['rotors']:
         sign = rotor['sign']
         force = np.array(rotor_rows.get(rotor['label']) or [])
         if len(force) < window:
             raise MBDynCaseError('MBDyn output misses the rotor element')
-        coeffs, lags, flaps = [], [], []
+        coeffs, lags, flaps, tips = [], [], [], []
         for blade in rotor['blades']:
             if rotor.get('teeter'):
                 beta = blade['teeter_sign'] * _column(joints, rotor['teeter'], 16, window)
@@ -566,7 +865,13 @@ def results_from_texts(texts, info):
             else:
                 beta = np.zeros(window)
             beta = beta + precone
-            coeffs.append(_harmonics(blade['psi0_rad'] + omega * t, np.radians(beta)))
+            path = beta
+            if nodes is not None:
+                # elastic blade: the coning and flapping of the tip path (flap hinge to tip), the hinge angle for the stops
+                tip = elastic_tip(nodes, blade, rotor['centre_m'], sign, window)
+                tips.append(tip)
+                path = tip[3]
+            coeffs.append(_harmonics(blade['psi0_rad'] + omega * t, np.radians(path)))
             flaps.append(beta)
             if blade['lag']:
                 lags.append(float(np.mean(_column(joints, blade['lag'], 16, window))))
@@ -580,6 +885,12 @@ def results_from_texts(texts, info):
                        'coning_deg': float(b0), 'flap_1c_deg': float(b1c), 'flap_1s_deg': float(b1s),
                        'flap_max_deg': float(np.max(flaps)), 'flap_min_deg': float(np.min(flaps)),
                        'lag_mean_deg': float(np.mean(lags)) if lags else None, 'inflow_m_s': float(np.mean(force[-window:, 6]))})
+        if tips:
+            flap_d, lag_d, twist_d, _ = (np.array([tip[n] for tip in tips]) for n in range(4))
+            rotors[-1].update(tip_flap_m=float(np.mean(flap_d)), tip_lag_m=float(np.mean(lag_d)), tip_twist_deg=float(np.mean(twist_d)),
+                              tip_flap_range_m=[float(np.min(flap_d)), float(np.max(flap_d))],
+                              tip_twist_range_deg=[float(np.min(twist_d)), float(np.max(twist_d))],
+                              hinge_coning_deg=float(np.mean(flaps)))
     stops = main['labels'].get('flap_stops_deg')
     contact = None
     if stops:
@@ -613,6 +924,20 @@ def results_from_texts(texts, info):
                 f = _frequency(vt[free], _column(vj, label, 16, len(vt))[free])
                 out[key] = f * 2 * math.pi / omega if f else None
 
+    # elastic blade: the first elastic flap, lag and torsion frequencies from the beam moments after the mode-shaped kicks
+    if elastic and f'{VACUUM}.act' in texts and len(vt) > 2:
+        beams = _table(texts[f'{VACUUM}.act'])
+        omega_hz = omega / (2 * math.pi)
+        for which, key in (('flap', 'flap_elastic_per_rev'), ('lag', 'lag_elastic_per_rev'), ('torsion', 'torsion_per_rev')):
+            kick = info['vacuum']['labels'].get('elastic_kick', {}).get(which)
+            if not kick:
+                out[key] = None
+                continue
+            free = vt > 2 * kick['end_time_s']
+            signal = _column(beams, kick['beam'], kick['column'], len(vt))[free]
+            f = _band_frequency(vt[free], signal, kick['estimate_per_rev'] * omega_hz)
+            out[key] = f / omega_hz if f else None
+
     # ground resonance: growth of the body motion after the push
     support = main['labels'].get('support')
     if support and f'{MAIN}.mov' in texts:
@@ -637,7 +962,8 @@ def read_results(directory):
     """Read the outputs of a finished run in `directory` (written by `write` and run by MBDyn)."""
     directory = Path(directory)
     info = json.loads((directory / INFO).read_text())
-    texts = {name: (directory / name).read_text(errors='replace') for name in output_files(info['case']) if (directory / name).is_file()}
+    texts = {name: (directory / name).read_text(errors='replace') for name in output_files(info['case'], 'elastic' in info)
+             if (directory / name).is_file()}
     missing = [n for n in (f'{MAIN}.out', f'{MAIN}.jnt', f'{MAIN}.rot') if n not in texts]
     if missing:
         raise MBDynCaseError(f'MBDyn outputs missing: {", ".join(missing)}')

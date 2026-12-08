@@ -103,6 +103,51 @@ def comparison(result, closed, case, omega, forward=None):
             for k, label, unit, a, b in rows if a is not None or b is not None]
 
 
+ELASTIC_ROWS = (('flap_elastic_per_rev', 'flap_1', 'First elastic flap (no aerodynamics)'),
+                ('lag_elastic_per_rev', 'lag_1', 'First elastic lag (no aerodynamics)'),
+                ('torsion_per_rev', 'torsion_1', 'First torsion (no aerodynamics)'))
+
+
+def elastic_rows(result, structure):
+    """Comparison rows of the elastic blade: the first elastic flap, lag and torsion frequencies of the run without
+    aerodynamics against Southwell's formula (``helicopter.blade_structure``)."""
+    modes = {m['key']: m for m in structure['modes']}
+    rows = []
+    for key, mode, label in ELASTIC_ROWS:
+        reference = modes[mode]['rotating_per_rev']
+        rows.append({'key': key, 'label': f'{label}, Southwell', 'unit': '/rev', 'mbdyn': result.get(key), 'closed_form': reference,
+                     'difference_pct': _pct(result.get(key), reference)})
+    return rows
+
+
+def elastic_summary(result, structure, rpm, radius):
+    """What the card shows of the elastic blade: properties (and which are estimated), tip deflection and twist, the fan
+    plot of the closed form with the frequencies MBDyn measured at the rotor speed."""
+    measured = []
+    for key, mode, label in ELASTIC_ROWS:
+        if result.get(key) is not None:
+            measured.append({'key': mode, 'label': label.split(' (')[0], 'rpm': rpm, 'frequency_hz': result[key] * rpm / 60})
+    for key, mode, label in (('flap_frequency_per_rev', 'flap_hinge', 'Flap hinge mode'), ('lag_frequency_per_rev', 'lag_hinge', 'Lag hinge mode')):
+        if result.get(key) is not None and any(m['key'] == mode for m in structure['modes']):
+            measured.append({'key': mode, 'label': label, 'rpm': rpm, 'frequency_hz': result[key] * rpm / 60})
+    notes = []
+    missing = [label.split(' (')[0].lower() for key, _, label in ELASTIC_ROWS if result.get(key) is None]
+    if missing:
+        notes.append(f'Elastic blade: {", ".join(missing)} not measured (above {mbdyn_case.ELASTIC_MAX_PER_REV:g}/rev or no clear '
+                     'peak in the free response)')
+    notes.append('Elastic blade: Southwell\'s formula ω² = ω₀² + K Ω² for the uniform beam on its hinge (K by Rayleigh\'s quotient, '
+                 'Southwell & Gough 1921; Johnson 2013); lag ω² = ω₀² + (K − 1) Ω², torsion ω² = ω₀² + Ω² clamped at the pitch bearing '
+                 '(rigid pitch links). The structural axes are those of the blade at the bearing (the built-in twist is aerodynamic only)')
+    tip = {k: result.get(k) for k in ('tip_flap_m', 'tip_lag_m', 'tip_twist_deg', 'tip_flap_range_m', 'tip_twist_range_deg', 'hinge_coning_deg')}
+    if tip['tip_flap_m'] is not None:
+        tip['tip_flap_pct_radius'] = tip['tip_flap_m'] / radius * 100
+    return {'properties': {k: structure[k] for k in ('flap_stiffness_nm2', 'lag_stiffness_nm2', 'torsion_stiffness_nm2', 'mass_per_length_kg_m',
+                                                     'elements', 'damping_ratio', 'estimated')},
+            'section': structure['section'], 'tip': tip, 'measured': measured,
+            'modes': [{k: m[k] for k in ('key', 'label', 'nonrotating_hz', 'southwell', 'rotating_per_rev', 'rotating_hz')} for m in structure['modes']],
+            'fan': structure['fan'], 'rpm': rpm, 'notes': notes}
+
+
 def run(blade, head, mass_kg, layout, density, raw_options, *, cancelled=None):
     """Write, run and read an MBDyn rotor case; returns the MBDyn values, the closed form and their comparison."""
     import database
@@ -127,6 +172,8 @@ def run(blade, head, mass_kg, layout, density, raw_options, *, cancelled=None):
                                     segments=int(o['segments']), gauss_points=int(o['gauss_points']), closed=closed,
                                     collective_deg=collective_deg)
             case = {'case_directory': str(source), 'case': o['case'], 'timeout_seconds': float(o['timeout_seconds'])}
+            if 'elastic' in info:
+                case['elastic'] = True
             try:
                 output = execute_adapter(get('mbdyn'), configuration(record), case, root, cancelled=cancelled)
                 result = mbdyn_case.results_from_texts(output['data']['texts'], json.loads(output['data']['info']))
@@ -174,7 +221,11 @@ def run(blade, head, mass_kg, layout, density, raw_options, *, cancelled=None):
                 'thrust_error_pct': error, 'target_thrust_n': target,
                 'runs': [{'collective_deg': math.degrees(t), 'thrust_n': f} for t, f in history]}
     omega = values['rotor_rpm'] * math.pi / 30
-    notes = [f'MBDyn {program or ""} ({CASE_LABELS[o["case"]].lower()}): rigid blades on the flap '
+    structure = closed.get('blade_structure')
+    blades = ('rigid blades' if not structure else
+              f'elastic blades ({structure["elements"]} three-node beam elements outboard of the pitch bearing, coning and flapping '
+              'of the tip path)')
+    notes = [f'MBDyn {program or ""} ({CASE_LABELS[o["case"]].lower()}): {blades} on the flap '
              f'and lag hinges with their springs and damper, pitch imposed at the bearing, strip-theory aerodynamics with the closed '
              f'form\'s linear polar, {o["inflow"]} inflow; {info["main"]["revolutions"]} revolutions of {info["main"]["steps_per_revolution"]} '
              'steps, means and flapping harmonics over the last one. Natural frequencies from a run without aerodynamics.',
@@ -234,7 +285,12 @@ def run(blade, head, mass_kg, layout, density, raw_options, *, cancelled=None):
     if forward:
         notes.append(f'Forward flight: the closed form is its trim at {forward["speed_m_s"]:.3g} m/s (μ {forward["mu"]:.3f}), rotor alone, '
                      'cyclic held at zero as in the MBDyn run')
-    return {'case': o['case'], 'options': o, 'mbdyn': result, 'trim': trim, 'tail': tail, 'flap_stops': stops, 'closed_form': {k: values.get(k) for k in info['closed_form']},
+    elastic = None
+    if structure:
+        comparison_rows += elastic_rows(result, structure)
+        elastic = elastic_summary(result, structure, values['rotor_rpm'], info['radius_m'])
+        notes += elastic['notes']
+    return {'elastic': elastic,'case': o['case'], 'options': o, 'mbdyn': result, 'trim': trim, 'tail': tail, 'flap_stops': stops, 'closed_form': {k: values.get(k) for k in info['closed_form']},
             'comparison': comparison_rows,
             'ground_resonance': gr, 'diverged': diverged, 'program': program, 'working_directory': directory,
             'notes': notes}

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { request } from '../backend.js';
 import { formatValue } from '../lib/blade.js';
 import LineChart from '../ui/LineChart.jsx';
-import { Button, Notice, Segmented } from '../ui/controls.jsx';
+import { Button, Metric, Notice, Segmented } from '../ui/controls.jsx';
 import { NumberInput } from './sectionKit.jsx';
 
 // The aeroelastic check of the rotor head with MBDyn (GPL 2.1, installed independently and run as an external program
@@ -18,6 +18,47 @@ const CASE_NOTES = {
 const ORANGE = '#FF8533';
 
 const fmt = (x, d = 4) => (x == null ? '—' : formatValue(x, d));
+
+// Elastic blades: tip deflection and twist of the run, and the fan plot of the closed form (Southwell) with the
+// frequencies MBDyn measured at the rotor speed.
+const CYAN = '#4CC9F0';
+const VIOLET = '#B49CFB';
+const GREY = '#9AA3AE';
+const MODE_STYLE = {
+  flap_hinge: [ORANGE, { dash: '2 4' }], flap_1: [ORANGE, {}], flap_2: [ORANGE, { dashed: true }],
+  lag_hinge: [CYAN, { dash: '2 4' }], lag_1: [CYAN, {}], torsion_1: [VIOLET, {}],
+};
+
+function ElasticBlade({ elastic, mbdyn }) {
+  const tip = elastic.tip || {};
+  const p = elastic.properties || {};
+  const fan = elastic.fan || [];
+  const top = fan.length ? fan[fan.length - 1].rpm : 0;
+  const round = (x) => Number(x.toPrecision(3));
+  const flap = (elastic.modes || []).find((m) => m.key === 'flap_1');
+  const series = [
+    ...(elastic.modes || []).map((m) => ({ id: m.key, label: m.label.toLowerCase(), color: MODE_STYLE[m.key]?.[0] || GREY, ...MODE_STYLE[m.key]?.[1],
+      points: fan.map((row) => ({ x: row.rpm, y: row[m.key] })) })),
+    ...[1, 2, 3, 4, 5].map((n) => ({ id: `rev${n}`, label: n === 1 ? '1–5/rev' : '', color: GREY, width: 1, dash: '3 5',
+      points: [{ x: 0, y: 0 }, { x: top, y: n * top / 60 }] })),
+  ];
+  const estimated = (key) => (p.estimated || []).includes(key) ? ' (estimated)' : '';
+  return <section aria-label="Elastic blade" className="flex flex-col gap-3">
+    <dl className="m-0 grid grid-cols-2 gap-4 rounded-lg border border-nv-line p-4 lg:grid-cols-4">
+      <Metric label="Tip deflection, flap" value={tip.tip_flap_m == null ? '—' : formatValue(tip.tip_flap_m * 1000, 3)} unit="mm"
+        sub={tip.tip_flap_pct_radius == null ? '' : `${formatValue(tip.tip_flap_pct_radius, 2)} % R · up positive`} />
+      <Metric label="Tip deflection, lag" value={tip.tip_lag_m == null ? '—' : formatValue(tip.tip_lag_m * 1000, 3)} unit="mm" sub="lagging positive" />
+      <Metric label="Tip twist" value={tip.tip_twist_deg == null ? '—' : formatValue(tip.tip_twist_deg, 2)} unit="°" sub="nose up positive" />
+      <Metric label="First elastic flap" value={fmt(mbdyn?.flap_elastic_per_rev, 3)} unit="/rev" sub={flap ? `Southwell ${formatValue(flap.rotating_per_rev, 3)} /rev` : ''} />
+    </dl>
+    {fan.length > 1 && <LineChart title="Fan plot: blade frequencies against rotor speed" unit="Hz" xLabel="rotor speed rpm" legend
+      xDomain={[0, top]} xTicks={[0, round(elastic.rpm), round(top)]} series={series}
+      markers={(elastic.measured || []).map((m) => ({ x: m.rpm, y: m.frequency_hz, color: MODE_STYLE[m.key]?.[0] || GREY, label: `${m.label}, MBDyn` }))} />}
+    <p className="m-0 text-xs text-nv-muted">Lines: closed form (Southwell); dots: MBDyn at the rotor speed. Flapwise EI {formatValue(p.flap_stiffness_nm2, 3)} N·m²{estimated('flap_stiffness_nm2')},
+      chordwise EI {formatValue(p.lag_stiffness_nm2, 3)} N·m²{estimated('lag_stiffness_nm2')}, GJ {formatValue(p.torsion_stiffness_nm2, 3)} N·m²{estimated('torsion_stiffness_nm2')},
+      {' '}{formatValue(p.mass_per_length_kg_m, 3)} kg/m, {p.elements} beam elements, damping {formatValue((p.damping_ratio ?? 0) * 100, 2)} %.</p>
+  </section>;
+}
 
 export default function RotorHeadMbdyn({ simulationId, body, onNavigate }) {
   const saved = body?.config?.rotor_head?.mbdyn || {};
@@ -77,6 +118,7 @@ export default function RotorHeadMbdyn({ simulationId, body, onNavigate }) {
           <td className="py-1.5 text-right font-mono">{fmt(row.mbdyn)}</td><td className="py-1.5 text-right font-mono">{fmt(row.closed_form)}</td>
           <td className={`py-1.5 text-right font-mono ${Math.abs(row.difference_pct ?? 0) > 10 ? 'text-nv-warn-ink' : ''}`}>{row.difference_pct == null ? '—' : `${formatValue(row.difference_pct, 2)} %`}</td></tr>)}</tbody>
       </table>}
+      {result.elastic && <ElasticBlade elastic={result.elastic} mbdyn={result.mbdyn} />}
       {gr && <>
         <Notice tone={gr.stable ? 'ok' : 'err'}>{gr.stable ? 'Ground resonance: stable' : 'Ground resonance: UNSTABLE'} · growth rate {fmt(gr.growth_rate_1_s, 3)} 1/s
           {gr.damping_ratio != null && ` · damping ratio ${formatValue(gr.damping_ratio * 100, 3)} %`}{gr.body_response_hz != null && ` · body at ${formatValue(gr.body_response_hz, 3)} Hz`}</Notice>

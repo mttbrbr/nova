@@ -16,16 +16,16 @@ export function useElementWidth(fallback = 480) {
 const baseMargin = { right: 14, top: 12, bottom: 26 };
 
 // One chart for every curve in Nova: title with unit, two or three ticks, a shared
-// station selection, hover readout, dashed reference series and optional
-// vertically draggable control points.
+// station selection, hover readout, dashed reference series, optional
+// vertically draggable control points and fixed point markers (measured values).
 export default function LineChart({ title, unit, series, height = 220, xDomain = [0, 1], yDomain, xTicks = [0, 0.25, 0.5, 0.75, 1],
-  xLabel = 'span', selection, onSelect, controlPoints, onMovePoint, selectedPoint, onSelectPoint, ariaLabel, digits = 3, legend, empty = 'No data available', formatTick = (value) => formatValue(value, 3), formatXTick = (value) => value, formatReadout = (value) => formatValue(value, digits) }) {
+  xLabel = 'span', selection, onSelect, controlPoints, markers, onMovePoint, selectedPoint, onSelectPoint, ariaLabel, digits = 3, legend, empty = 'No data available', formatTick = (value) => formatValue(value, 3), formatXTick = (value) => value, formatReadout = (value) => formatValue(value, digits) }) {
   const [box, width] = useElementWidth();
   const [hover, setHover] = useState(null);
   const svg = useRef(null);
   const drag = useRef(null);
   const visible = series.filter((item) => item.points?.length);
-  const values = visible.flatMap((item) => item.points.map((point) => point.y)).concat((controlPoints || []).map((point) => point.y));
+  const values = visible.flatMap((item) => item.points.map((point) => point.y)).concat((controlPoints || []).map((point) => point.y), (markers || []).map((point) => point.y));
   const ticks = yDomain ? niceTicks(yDomain[0], yDomain[1], 3).filter((tick) => tick >= yDomain[0] - 1e-9 && tick <= yDomain[1] + 1e-9) : niceTicks(Math.min(...values), Math.max(...values), 3);
   const yMin = yDomain ? yDomain[0] : ticks[0];
   const yMax = yDomain ? yDomain[1] : ticks[ticks.length - 1];
@@ -89,6 +89,8 @@ export default function LineChart({ title, unit, series, height = 220, xDomain =
         {controlPoints && <polyline points={controlPoints.map((point) => `${sx(point.x)},${sy(point.y)}`).join(' ')} fill="none" stroke="#2A303A" strokeDasharray="3 4" />}
         {[...visible].reverse().map((item) => <polyline key={item.id} points={item.points.map((point) => `${sx(point.x)},${sy(point.y)}`).join(' ')}
           fill="none" stroke={item.color} strokeWidth={item.width || (item.dashed ? 1.6 : 2.25)} strokeDasharray={item.dash || (item.dashed ? '6 5' : undefined)} strokeLinejoin="round" />)}
+        {markers?.map((point, index) => <circle key={`marker-${index}`} cx={sx(point.x)} cy={sy(point.y)} r={4.5} fill={point.color || '#FF8533'} stroke="#0B0D10" strokeWidth="2" pointerEvents="none">
+          {point.label && <title>{point.label}</title>}</circle>)}
         {controlPoints?.map((point, index) => {
           const active = index === selectedPoint;
           return <g key={index}>
