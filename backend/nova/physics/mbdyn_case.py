@@ -402,9 +402,9 @@ def _elastic_blade(m, *, k, i, b0, sign, centre, fr, lead, W, aero, gauss, kick,
     return lines, out
 
 
-def _deck(m, *, case, aero, revolutions, steps, cyclic, inflow, gauss, labels, forward_speed, kick):
+def _deck(m, *, case, aero, revolutions, steps, cyclic, inflow, gauss, labels, forward_speed, kick, coupled=False):
     """One MBDyn input file; `aero` maps every rotor to its aerodynamic segments (None: no aerodynamics); `labels`
-    collects the node and joint labels the reader needs."""
+    collects the node and joint labels the reader needs. `coupled`: the blade loads come from DUST (``coupling_force``)."""
     omega, N, R, mb = m['omega'], m['N'], m['R'], m['mb']
     period = 2 * math.pi / omega
     dt = period / steps
@@ -518,6 +518,9 @@ def _deck(m, *, case, aero, revolutions, steps, cyclic, inflow, gauss, labels, f
                              aero=count['aero'] + len(lines['aero']), forces=count['forces'] + len(lines['forces']))
                 kicks = beam.pop('kicks', {})
                 blade.update(beam)
+                if coupled:
+                    blade.update(radial=list(fr['radial']), pitch_axis=list(fr['pitch']), lead=list(lead_p),
+                                 radii_m=[x['radius_m'] for x in elastic_nodes(m)])
                 for key, data in kicks.items():
                     if key.endswith('hinge'):
                         labels.setdefault('kick', {})[key[:-6]] = {'rotor': k, 'blade': i, **data}
@@ -582,6 +585,11 @@ def _deck(m, *, case, aero, revolutions, steps, cyclic, inflow, gauss, labels, f
                       f'{_f(impulse / duration)}, 0.;')
         count['forces'] += 1
         labels['support']['push_end_time_s'] = duration
+    if coupled and aero is not None:
+        forces.append(coupling_force(labels))
+        count['forces'] += 1
+        aero_lines, rotors_lines = [], []
+        final += dt         # one step past DUST's end: MBDyn then stops on the closed socket
 
     control = [f'\tstructural nodes: {count["static"] + count["dynamic"]};', f'\trigid bodies: {count["bodies"]};',
                f'\tjoints: {count["joints"]};']
@@ -589,11 +597,11 @@ def _deck(m, *, case, aero, revolutions, steps, cyclic, inflow, gauss, labels, f
         control.append(f'\tbeams: {len(beams)};')
     if count['forces']:
         control.append(f'\tforces: {count["forces"]};')
-    if aero is not None:
+    if aero is not None and not coupled:
         control += ['\tair properties;', f'\tinduced velocity elements: {len(m["rotors"])};', f'\taerodynamic elements: {count["aero"]};']
     control.append('\tdefault output: all;')
     air = []
-    if aero is not None:
+    if aero is not None and not coupled:
         air = ['\tc81 data: 1, "nova_polar.c81", free format;',
                f'\tair properties: {_f(m["density"])}, {_f(SOUND_SPEED)}, 1., 0., 0., const, {_f(forward_speed)};']
     tolerance = RESIDUAL_TOLERANCE * scale
@@ -623,10 +631,12 @@ def _deck(m, *, case, aero, revolutions, steps, cyclic, inflow, gauss, labels, f
 
 def write(directory, rotor, head, mass_kg, layout='single', *, density=1.225, case='hover', revolutions=None,
           steps_per_revolution=72, cyclic_deg=(0.0, 0.0), inflow='uniform', segments=4, gauss_points=5, closed=None,
-          collective_deg=None):
+          collective_deg=None, coupled=False, rotor_offsets=None):
     """Write rotor.mbd (the case), rotor_vacuum.mbd (natural frequencies), the airfoil table and nova_case.json into
     `directory`; returns the case information (labels, timing and the closed-form reference values). The collective θ₇₅
-    is the closed form's hover value unless `collective_deg` gives it (the trim of ``nova.application.mbdyn_rotor``)."""
+    is the closed form's hover value unless `collective_deg` gives it (the trim of ``nova.application.mbdyn_rotor``).
+    `coupled` (elastic blades, hover): the main run takes the blade loads from DUST (``nova.physics.dust_mbdyn``) instead
+    of its own aerodynamics; `rotor_offsets` move the hub centres (the tandem rear rotor of the DUST case)."""
     if case not in CASES:
         raise MBDynCaseError(f'case must be one of {", ".join(CASES)}')
     if inflow not in INFLOWS:
@@ -658,6 +668,10 @@ def write(directory, rotor, head, mass_kg, layout='single', *, density=1.225, ca
     elastic = m['structure'] is not None
     if elastic and m['teeter']:
         raise MBDynCaseError('Elastic blades are not available on a teetering hub: choose rigid blades')
+    if coupled and (not elastic or case != 'hover'):
+        raise MBDynCaseError('The DUST–MBDyn coupling runs elastic blades in hover')
+    if rotor_offsets is not None:
+        m['rotors'] = [(c + np.asarray(o, float), s) for (c, s), o in zip(m['rotors'], rotor_offsets)]
     h = m['h']
     forward = float(h.get('forward_speed_m_s') or 0.0) if case == 'forward' else 0.0
     root = float(m['r'][0])
@@ -676,7 +690,8 @@ def write(directory, rotor, head, mass_kg, layout='single', *, density=1.225, ca
         labels = {}
         text, timing = _deck(m, case=case if use_aero else 'vacuum', aero=aero if use_aero else None, revolutions=revs,
                              steps=steps if use_aero else vacuum_steps,
-                             cyclic=cyclic, inflow=inflow, gauss=int(gauss_points), labels=labels, forward_speed=forward, kick=not use_aero)
+                             cyclic=cyclic, inflow=inflow, gauss=int(gauss_points), labels=labels, forward_speed=forward, kick=not use_aero,
+                             coupled=coupled and use_aero)
         (directory / f'{name}.mbd').write_text(text)
         decks[name] = {**timing, 'labels': labels}
     (directory / 'nova_polar.c81').write_text(c81(h['lift_slope_per_rad'], h['profile_drag']))
@@ -701,8 +716,22 @@ def write(directory, rotor, head, mass_kg, layout='single', *, density=1.225, ca
                                                                        st['torsion_stiffness_nm2']) / st['chord_m']**2,
                                stations_m=elastic_stations(m)[0], node_masses_kg=[x['mass_kg'] for x in elastic_nodes(m)])
     info['outputs'] = output_files(case, elastic)
+    if coupled:
+        info['coupled'] = True
     (directory / INFO).write_text(json.dumps(info, indent=1))
     return info
+
+
+def coupling_force(labels):
+    """The ``external structural`` force of the DUST–MBDyn coupling: every beam node of every blade (the bearing node
+    first), kinematics out and loads in through the socket of the preCICE adapter (``$MBSOCK``), orientation vectors and
+    accelerations as the adapter of DUST's ``utils/adapter`` expects them; loose: the loads are read once at the start of
+    each step and the motion is sent after it converged."""
+    points = [n for rotor in labels['rotors'] for blade in rotor['blades'] for n in blade['nodes']]
+    labels['coupling_nodes'] = points
+    return (f'\tforce: 9, external structural,\n\t\tsocket, create, yes, path, "$MBSOCK", no signal,\n'
+            f'\t\tcoupling, loose, send after predict, no, sorted, yes, orientation, orientation vector, accelerations, yes,\n'
+            f'\t\t{len(points)}, {", ".join(str(n) for n in points)};')
 
 
 # ---------------------------------------------------------------- output reader

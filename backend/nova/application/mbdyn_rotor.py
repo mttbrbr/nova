@@ -161,6 +161,13 @@ def run(blade, head, mass_kg, layout, density, raw_options, *, cancelled=None):
     from nova.adapters.registry import get
     from nova.application.external import configuration
     o = options(raw_options)
+    if o['wake'] == 'dust' and helicopter.settings(head)['blade_structure'].get('model') == 'elastic':
+        # elastic blades in the free wake: the coupled DUST–MBDyn run
+        from nova.application import dust_mbdyn_rotor
+        try:
+            return dust_mbdyn_rotor.run(blade, head, mass_kg, layout, density, raw_options, cancelled=cancelled)
+        except dust_mbdyn_rotor.DustMbdynRunError as exc:
+            raise MBDynRunError(str(exc)) from exc
     if o['wake'] == 'dust':
         from nova.application import dust_rotor
         try:

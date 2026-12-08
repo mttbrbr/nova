@@ -8,7 +8,7 @@ import { NumberInput } from './sectionKit.jsx';
 // The aeroelastic check of the rotor head with MBDyn (GPL 2.1, installed independently and run as an external program
 // from Settings → Integrations): hover, a cyclic step, forward flight or ground resonance, next to the closed form. The
 // rotor wake is MBDyn's momentum inflow, or the DUST free wake (MIT, vortex particles) for the rotor–rotor interaction of
-// coaxial and tandem pairs in hover.
+// coaxial and tandem pairs in hover; with elastic blades the free wake is the coupled DUST–MBDyn run (preCICE).
 
 const CASES = [['hover', 'Hover'], ['cyclic', 'Cyclic'], ['forward', 'Forward'], ['ground_resonance', 'Ground resonance']];
 const CASE_NOTES = {
@@ -22,8 +22,12 @@ const WAKE_NOTES = {
   momentum: 'MBDyn rotor inflow element: uniform momentum inflow, each rotor of a pair on its own.',
   dust: 'DUST lifting-line blades with a vortex-particle wake, in hover: thrust, torque and the induced power of each rotor, with '
     + 'the interference of a coaxial or tandem pair against one rotor alone. Rigid blades at the closed-form collective.',
+  dust_mbdyn: 'Elastic blades: the coupled DUST–MBDyn run (preCICE), MBDyn\'s elastic blades on their hinges flown by DUST as lifting lines '
+    + 'in its vortex-particle wake, in hover: thrust, torque and induced power of each rotor, coning, tip deflection and twist. '
+    + 'The closed-form collective, not trimmed.',
 };
-const SOLVERS = { momentum: 'MBDyn', dust: 'DUST' };
+const SOLVERS = { momentum: 'MBDyn', dust: 'DUST', dust_mbdyn: 'DUST–MBDyn' };
+const PROGRAMS = { momentum: 'mbdyn', dust: 'dust', dust_mbdyn: 'dust_mbdyn' };
 const ORANGE = '#FF8533';
 
 const fmt = (x, d = 4) => (x == null ? '—' : formatValue(x, d));
@@ -79,7 +83,7 @@ export default function RotorHeadMbdyn({ simulationId, body, onNavigate }) {
 
   useEffect(() => {
     let live = true;
-    request('/v1/integrations').then((all) => { if (live) setIntegrations(all.filter((c) => ['mbdyn', 'dust'].includes(c.adapter_id))); }).catch(() => { if (live) setIntegrations([]); });
+    request('/v1/integrations').then((all) => { if (live) setIntegrations(all.filter((c) => ['mbdyn', 'dust', 'dust_mbdyn'].includes(c.adapter_id))); }).catch(() => { if (live) setIntegrations([]); });
     // the latest MBDyn run of this version is kept with the section runs
     if (simulationId) request(`/v2/simulations/${simulationId}/drone/runs`).then((runs) => { if (live && runs.rotor_head_mbdyn) setResult((r) => r || runs.rotor_head_mbdyn.result); }).catch(() => {});
     return () => { live = false; };
@@ -94,10 +98,13 @@ export default function RotorHeadMbdyn({ simulationId, body, onNavigate }) {
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   };
   const wake = options.wake || 'momentum';
-  const solver = SOLVERS[wake];
-  const program = wake === 'dust' ? 'dust' : 'mbdyn';
+  // with elastic blades the free wake runs coupled: DUST–MBDyn through preCICE
+  const elastic = body?.config?.rotor_head?.blade_structure?.model === 'elastic';
+  const level = wake === 'dust' && elastic ? 'dust_mbdyn' : wake;
+  const solver = SOLVERS[level];
+  const program = PROGRAMS[level];
   const configured = integrations && integrations.some((c) => c.adapter_id === program);
-  const resultSolver = result?.solver === 'dust' ? 'DUST' : 'MBDyn';
+  const resultSolver = SOLVERS[result?.solver] || 'MBDyn';
   const gr = result?.ground_resonance;
 
   return <section aria-label="Aeroelastic check · MBDyn" className="flex flex-col gap-3 rounded-lg border border-nv-line p-4">
@@ -106,10 +113,10 @@ export default function RotorHeadMbdyn({ simulationId, body, onNavigate }) {
       <span className="text-xs text-nv-muted">multibody time-domain run, external program (GPL 2.1)</span>
     </header>
     {integrations && !configured && <Notice tone="info" action={onNavigate && <Button onClick={() => onNavigate('settings')}>Open Settings</Button>}>
-      {solver} is not configured: add the <code>{program}</code> executable in Settings → Integrations to run {wake === 'dust' ? 'the free-wake check' : 'the aeroelastic check'}.</Notice>}
+      {solver} is not configured: add {level === 'dust_mbdyn' ? <>the coupled DUST–MBDyn launcher (<code>dust_mbdyn</code>)</> : <>the <code>{program}</code> executable</>} in Settings → Integrations to run {level === 'dust_mbdyn' ? 'elastic blades in the free wake' : wake === 'dust' ? 'the free-wake check' : 'the aeroelastic check'}.</Notice>}
     <div className="flex flex-col gap-2">
       <Segmented label="Rotor wake" value={wake} options={WAKES} onChange={(v) => setOptions((o) => ({ ...o, wake: v, case: v === 'dust' ? 'hover' : o.case }))} />
-      <p className="m-0 text-xs text-nv-muted">{WAKE_NOTES[wake]}</p>
+      <p className="m-0 text-xs text-nv-muted">{WAKE_NOTES[level]}</p>
       <Segmented label="MBDyn case" value={options.case} options={CASES.map(([id, name]) => [id, name, wake === 'dust' && id !== 'hover', wake === 'dust' && id !== 'hover' ? 'The DUST free wake runs the hover case' : undefined])} onChange={(v) => set('case', v)} wrap />
       <p className="m-0 text-xs text-nv-muted">{CASE_NOTES[options.case]}</p>
       {options.case === 'cyclic' && <div className="grid gap-2 md:grid-cols-2">
@@ -120,13 +127,13 @@ export default function RotorHeadMbdyn({ simulationId, body, onNavigate }) {
         onChange={(v) => set('revolutions', v == null ? null : Math.round(v))} />
       <div className="flex items-center gap-3">
         <Button variant="primary" disabled={busy || !configured || !simulationId} onClick={run}>{busy ? `${solver} running…` : `Run ${solver}`}</Button>
-        {busy && <span role="status" className="text-xs text-nv-muted">{wake === 'dust' ? 'Several minutes per DUST run; a pair runs twice (the pair and one rotor alone)' : 'From seconds to a few minutes, depending on the revolutions'}</span>}
+        {busy && <span role="status" className="text-xs text-nv-muted">{level === 'dust_mbdyn' ? 'Several minutes or more: DUST and MBDyn take every step together, about as long as the rigid free-wake run' : wake === 'dust' ? 'Several minutes per DUST run; a pair runs twice (the pair and one rotor alone)' : 'From seconds to a few minutes, depending on the revolutions'}</span>}
       </div>
     </div>
     {error && <Notice tone="err" role="alert">{error}</Notice>}
     {result && <>
       {result.comparison?.length > 0 && <table className="w-full border-collapse text-[12.5px]">
-        <caption className="pb-2 text-left text-[13px] font-medium text-nv-ink-strong">{resultSolver} against the closed form · {CASES.find(([id]) => id === result.case)?.[1]}{result.solver === 'dust' ? ' · free wake' : ''}</caption>
+        <caption className="pb-2 text-left text-[13px] font-medium text-nv-ink-strong">{resultSolver} against the closed form · {CASES.find(([id]) => id === result.case)?.[1]}{result.solver === 'dust' ? ' · free wake' : result.solver === 'dust_mbdyn' ? ' · free wake, elastic blades' : ''}</caption>
         <thead><tr className="text-nv-muted">{['Quantity', resultSolver, 'Closed form', 'Difference'].map((x) => <th key={x} scope="col" className="py-1 text-right font-normal first:text-left">{x}</th>)}</tr></thead>
         <tbody>{result.comparison.map((row) => <tr key={row.key} className="border-t border-nv-line">
           <th scope="row" className="py-1.5 text-left font-normal">{row.label} <span className="text-nv-muted">{row.unit}</span></th>

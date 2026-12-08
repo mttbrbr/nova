@@ -6,7 +6,8 @@ from nova.physics import helicopter, rotors
 LAYOUTS = {'single': 'single', 'coaxial': 'coaxial', 'tandem': 'tandem'}
 RUN_KEYS = ('case', 'revolutions', 'steps_per_revolution', 'cyclic_deg', 'inflow', 'segments', 'gauss_points', 'timeout_seconds',
             'integration_id', 'wake', 'average_revolutions', 'span_elements', 'wake_depth_radii', 'tandem_gap_radii',
-            'isolated_reference', 'dust_integration_id')
+            'isolated_reference', 'dust_integration_id', 'mbdyn_steps_per_revolution',
+            'coupled_integration_id')
 
 
 class RotorcraftBlockError(ValueError):
@@ -36,7 +37,8 @@ def mbdyn_rotor(node, args, cancelled=None):
                          cancelled=cancelled)
     except (runner.MBDynRunError, helicopter.HelicopterError) as exc:
         raise RotorcraftBlockError(str(exc)) from exc
-    solver = out.get('solver', 'mbdyn')     # the DUST free wake (option wake = 'dust') reports under 'dust'
+    solver = out.get('solver', 'mbdyn')     # the DUST free wake (option wake = 'dust') reports under 'dust' (rigid blades) or
+    # 'dust_mbdyn' (elastic blades, the coupled run)
     values = {f'{solver}_{k}': v for k, v in out[solver].items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
     values.update({f'{row["key"]}_difference_pct': row['difference_pct'] for row in out['comparison'] if row['difference_pct'] is not None})
     gr = out.get('ground_resonance')
