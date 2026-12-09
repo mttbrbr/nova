@@ -451,46 +451,95 @@ against trimmed real outputs in `backend/tests/fixtures/mbdyn/`.
 DUST (mid-fidelity aerodynamics: lifting lines, vortex lattices and panels with
 a vortex-particle wake; Politecnico di Milano, MIT licence,
 <https://public.gitlab.polimi.it/DAER/dust>) is the free-wake level of the
-rotor head for the rotor–rotor interaction of coaxial and tandem pairs. It is
-offered as the **Rotor wake: DUST free wake** option of **System → Rotor head →
-Aeroelastic check · MBDyn** (and `wake: dust` in the `mbdyn_rotor` workflow
+rotor head: trimmed hover and forward flight of a single rotor, and the
+rotor–rotor interaction of coaxial and tandem pairs. It is offered as the
+**Rotor wake: DUST free wake** option of **System → Rotor head → Aeroelastic
+check · MBDyn** (and `wake: dust` in the `mbdyn_rotor` workflow
 block); MBDyn's momentum inflow stays the default. NOVA writes the case
 (`backend/nova/physics/dust_rotorcraft.py`), runs `dust_pre`, `dust` and
 `dust_post` through the DUST integration (`backend/nova/adapters/dust.py`,
 executable `dust` with `dust_pre` and `dust_post` next to it) and reads the
-integral loads of every rotor (`backend/nova/application/dust_rotor.py`).
+integral loads of every rotor and the hinge moment of one blade of each
+(`backend/nova/application/dust_rotor.py`).
 
-Model, hover only: rigid blades as lifting lines at the closed-form collective
-and coning, constant rotor speed, the hub centres of the MBDyn case, the closed
-form's linear polar as a C81 table (the same table as the MBDyn case), one
-wake-panel row then vortex particles (fast multipole, stretching, diffusion),
-particles removed 4 R below the lowest rotor, the starting wake pushed down at
-the ideal induced velocity for the first three revolutions (DUST's HCAS). The
+Model, hover and forward flight: rigid blades as lifting lines at constant
+rotor speed, the hub centres of the MBDyn case, the closed form's linear polar
+as a C81 table (the same table as the MBDyn case), one wake-panel row then
+vortex particles (fast multipole, stretching, diffusion), particles removed 4 R
+below the lowest rotor and, in forward flight, 3 R downstream of the last disk
+(`wake_depth_radii`, `wake_length_radii`); in hover the starting wake is pushed
+down at the ideal induced velocity for the first three revolutions (DUST's
+HCAS). Each blade hangs on two prescribed hinge motions of DUST's rotor
+multiplicity (`n_dofs = 2`, `src/geo/mod_reference.f90`): the flap hinge at the
+closed-form offset (the centre for a teetering rotor),
+β = β₀ + β₁c cos ψ + β₁s sin ψ, and outboard of it the pitch bearing on the
+quarter-chord line, θ₇₅ = θ₀ + θ₁c cos ψ + θ₁s sin ψ − tan δ₃ (β − β_p); the
+blade itself carries only its built-in twist. ψ is the azimuth from +x (aft) in
+the direction of rotation, as in the MBDyn case; in forward flight the free
+stream blows along +x through the disk at the shaft tilt of the closed-form
+trim (zero without a fuselage drag area, as the MBDyn case). The
 counter-rotating rotor (coaxial lower, tandem rear) sits in a frame turned
-upside down and carries the opposite pitch and coning: with the symmetric polar
-this is the reflection of an ordinary rotor through the disk plane. DUST's mesh
-mirror is not used, because it is made for wings and does not give a lifting
-line whose leading edge leads (a first coaxial run with it gave a negative
-thrust on the upper rotor). The rear rotor of a tandem sits 0.2 R above the
-front one (`tandem_gap_radii`, about the CH-47's): the closed form and MBDyn put
-both disks in one plane, where the blades of overlapping rotors cross each
-other's lifting lines and DUST stops at the first step (Mach number above 1).
-Defaults: 12 revolutions of 36 steps, means over the last two, 16 lifting-line
-elements per blade (the tip region refined).
+upside down and carries the opposite twist, pitch and flapping: with the
+symmetric polar this is the reflection of an ordinary rotor through the disk
+plane. DUST's mesh mirror is not used, because it is made for wings and does
+not give a lifting line whose leading edge leads (a first coaxial run with it
+gave a negative thrust on the upper rotor). The rear rotor of a tandem sits
+0.2 R above the front one (`tandem_gap_radii`, about the CH-47's): the closed
+form and MBDyn put both disks in one plane, where the blades of overlapping
+rotors cross each other's lifting lines and DUST stops at the first step (Mach
+number above 1). Defaults: 12 revolutions of 36 steps in hover, 8 in forward
+flight, means over the last two, 16 lifting-line elements per blade (the tip
+region refined).
 
-Read back: thrust F_z and torque −sign·M_z of each rotor in its hub frame. The
-induced power is the DUST power less the closed-form profile power
-½ρNΩ³c_d0∫cr³dr (same polar, c_d = c_d0 below the stall); the induced-power
-factor κ = P_i / (T^{3/2}/√(2ρA)), for a pair over the sum of its rotors. For a
-pair a second run of one rotor alone at the same collective gives the isolated
-κ, and κ_pair / κ_alone is the interference factor DUST predicts, compared with
-the closed form's 1.2808 (coaxial, Leishman ch. 3) or √(2A/(2A − A_ov))
-(tandem overlap). Not trimmed: the thrust is what the free wake gives at the
-closed-form collective, which carries no interference in its inflow.
+Read back: thrust F_z and torque −sign·M_z of each rotor in its hub frame, and
+the aerodynamic moment about the flap hinge of blade 1 (`component =
+Rotor1__01` in its flap frame `Rotor1_Body01_Mov01`) as mean and first
+harmonics against the azimuth. The induced power is the DUST power less the
+closed-form profile power ½ρNΩ³c_d0∫cr³dr (same polar, c_d = c_d0 below the
+stall); the induced-power factor κ = P_i / (T^{3/2}/√(2ρA)), for a pair over
+the sum of its rotors. For a pair in hover a run of one rotor alone at the
+closed-form collective gives the isolated κ, and κ_pair / κ_alone is the
+interference factor DUST predicts, compared with the closed form's 1.2808
+(coaxial, Leishman ch. 3) or √(2A/(2A − A_ov)) (tandem overlap).
 
-Not modelled: forward flight, cyclic, flapping and lag (the blades are rigid at
-the closed-form coning), fuselage, compressibility and stall delay beyond the
-C81 table. Elastic blades fly the DUST–MBDyn coupling (see below).
+Trim (`trim`, on by default): as in the MBDyn check, the collective moves until
+the rotors carry the closed-form thrust within `trim_tolerance_pct` = 1 %,
+first by the hover blade-element–momentum slope (`mbdyn_rotor.thrust_slope`),
+then by secant steps (`mbdyn_rotor.next_collective`), at most 4° a step and
+`trim_runs` = 5 runs. A single rotor trims to the weight (in forward flight to
+the closed-form trim thrust), each rotor of a tandem to half of it. A coaxial
+pair trims the total thrust and balances the two rotor torques with the upper
+and lower collectives (`coaxial_trim: torque`; a quasi-Newton step on both,
+the Jacobian from the same slope and dQ/dθ = (3/2) κ v_i (dT/dθ)/Ω, updated by
+Broyden's rule from the runs), or the total thrust at one collective
+(`coaxial_trim: thrust`, also the fallback the result suggests when the torque
+balance does not converge). Every trim step continues the previous run
+(DUST's `restart_from_file` with `reset_time`: the last solution and wake,
+`trim_revolutions` = 4 more revolutions) rather than starting again; the blade
+geometry DUST takes from the previous run is the same, because pitch and
+flapping are hinge motions, and the run ended on a whole revolution, so the
+blades stand where they stood. Only the loads of the runs continued are kept.
+
+Flapping: the hinge motions are prescribed, so at every run the flapping is
+moved towards the one the hinge moment DUST returns balances, by harmonic
+balance of the rigid flapping blade of the closed form (I_β, ν_β, spring,
+δ₃; Johnson, *Rotorcraft Aeromechanics*, 2013, ch. 5 and 9):
+I_β Ω² ν² β₀ − K_β β_p = M₀ and I_β Ω² (ν² − 1) β₁c,s = M₁c,s, with Newton
+steps whose aerodynamic Jacobian is the hover flap damping γ/8 (and the coning
+also following the collective step, Δβ₀ = (γ/8) Δθ / (ν² + (γ/8) tan δ₃)),
+taken together with the collective steps until the flapping step is below `flap_tolerance_deg` =
+0.1°. A teetering rotor keeps its coning at the precone. Forward flight starts
+from the closed-form trim at the rotor head's forward speed, its collective and
+flapping. With `cyclic_mode: zero` (default) the cyclic is held at zero as in
+the MBDyn forward case, and the closed-form flapping a₁, b₁ with the hover
+cyclic is the reference; with `cyclic_mode: trim` the cyclic is the closed-form
+trim cyclic, which levels the tip-path plane with the shaft in the closed form
+(a₁ = b₁ = 0 is the reference, DUST shows what is left).
+
+Not modelled: lag, blade elasticity and the dynamics of the flapping (it is the
+periodic balance, not a time response), fuselage, compressibility and stall
+delay beyond the C81 table. Elastic blades fly the DUST–MBDyn coupling (see
+below), in hover.
 
 ### Local installation used for qualification
 
@@ -528,8 +577,93 @@ comparing).
 ### Verification against the closed form
 
 Reference rotor of the tests (`backend/tests/reference_rotor.py`, 4 blades,
-R 8.18 m, 257.8 rpm, 7464 kg), hover at sea level, 12 revolutions of 36 steps,
-means over the last two, on 2 cores:
+R 8.18 m, 257.8 rpm, 7464 kg), sea level, default options (hover 12
+revolutions of 36 steps, forward flight 8, each trim step 4 more continuing the
+previous run, means over the last two, 16 elements per blade), trim on, DUST on
+2 cores. The MBDyn column is the MBDyn check of the same head (momentum inflow,
+`case: forward`, trimmed, cyclic zero). Forward flight with the rotor alone,
+shaft tilt 0° (no fuselage drag area); a₁, b₁ in the closed-form convention
+β = β₀ − a₁ cos ψ − b₁ sin ψ.
+
+| Case | Quantity | DUST | Closed form | MBDyn |
+|---|---|---|---|---|
+| Hover, trimmed (3 runs, 2551 s) | collective θ₇₅ | 9.47° | 8.88° | — |
+| | thrust | 73 241 N (+0.06 %) | 73 197 N | — |
+| | torque | 49 373 N·m (+1.2 %) | 48 778 N·m | — |
+| | coning | 3.83° | 3.55° | — |
+| | κ, figure of merit | 1.167, 0.655 | 1.15, 0.663 | — |
+| 20 m/s (μ 0.09), cyclic zero (5 runs, 1177 s) | collective | 6.95° | 6.92° | 6.73° |
+| | thrust | 73 252 N (+0.08 %) | 73 197 N | 72 994 N (−0.3 %) |
+| | main-rotor power | 856.7 kW (−4.0 %) | 892.2 kW | 768.2 kW (−13.9 %) |
+| | coning | 3.48° | 3.33° | 3.38° |
+| | a₁ (longitudinal) | 2.13° | 1.54° | 1.42° |
+| | b₁ (lateral) | 3.11° | 0.28° | 0.41° |
+| 40 m/s (μ 0.18), cyclic zero (4 runs, 533 s) | collective | 5.29° | 5.80° | 5.26° |
+| | thrust | 73 192 N (−0.01 %) | 73 197 N | 73 193 N (0.0 %) |
+| | main-rotor power | 523.3 kW (−20.6 %) | 659.0 kW | 458.7 kW (−30.4 %) |
+| | coning | 3.31° | 3.09° | 3.14° |
+| | a₁ | 2.86° | 2.88° | 2.41° |
+| | b₁ | 2.18° | 0.51° | 0.69° |
+| 40 m/s, closed-form trim cyclic θ₁s 2.66°, θ₁c 0.73° (4 runs, 538 s) | collective | 5.94° | 5.80° | — |
+| | thrust | 72 661 N (−0.7 %) | 73 197 N | — |
+| | main-rotor power | 648.9 kW (−1.5 %) | 659.0 kW | — |
+| | coning | 3.25° | 3.09° | — |
+| | a₁, b₁ (tip-path plane against the shaft) | 0.27°, 1.78° | 0°, 0° | — |
+
+The trim reaches the thrust within 1 % in every case; MBDyn needs 2–3 runs of
+4–6 s. The collective agrees with the closed form within 0.6° (in hover DUST's tip
+loss and non-uniform inflow need 0.6° more; the figure of merit is within
+1.1 %). With the cyclic
+held at zero, as in the MBDyn forward case, the tip-path plane blows back by a₁
+on an untilted shaft: the rotor carries a rearward H force (3.0 kN at 20 m/s,
+4.4 kN at 40 m/s in DUST) and takes power from the free stream, so DUST and
+MBDyn give less torque than the closed form, which prices the trimmed,
+level-disk rotor; with the closed-form trim cyclic the disk is level again and
+DUST is within 1.5 % of the closed-form power. The longitudinal flapping a₁
+agrees at 40 m/s; the lateral flapping b₁ is where the free wake differs most:
+its induced velocity grows from the front to the rear of the disk (the
+longitudinal inflow gradient of the skewed wake, as in the linear inflow models
+of Glauert and Drees; Leishman, *Principles of Helicopter Aerodynamics*, 2006,
+ch. 3), which the uniform momentum inflow of the closed form and of MBDyn does
+not have. That gradient flaps the blades sideways most at transition speeds
+(3.1° at μ 0.09, 2.2° at μ 0.18): the transverse-flow effect, for which
+helicopters need lateral cyclic in transition. Run time: the first run 190–280 s for 8 revolutions in forward
+flight, 1306 s for 12 in hover (the hover wake stays below the disk and
+keeps its particles), then 115–225 s per 4-revolution continuation; DUST keeps
+up to 95 000 particles here.
+
+Pairs, trimmed (small rotor of the fixtures: R 0.7 m, 3 blades, 1350 rpm,
+5 kg, 8 revolutions of 24 steps, 10 elements, trim steps of 3 revolutions):
+
+| Case | Quantity | DUST | Closed form |
+|---|---|---|---|
+| Coaxial (spacing 0.2 R), torque balance (5 runs, 855 s) | upper / lower collective | 3.92° / 4.63° | 3.21° each |
+| | upper / lower thrust | 26.49 / 22.83 N (total 49.31 N, +0.57 %) | 24.52 N each (49.03 N) |
+| | upper / lower torque | 2.112 / 2.116 N·m (difference −0.17 %) | 2.126 N·m each |
+| | power, κ of the pair | 597.7 W, 1.430 | 601.2 W, 1.473 |
+| Tandem (separation 1.7 R, rear 0.2 R higher), equal share (5 runs, 764 s) | front / rear collective | 3.16° / 3.13° | 3.21° each |
+| | front / rear thrust | 24.74 / 24.41 N (total +0.2 %) | 24.52 N each |
+| | front / rear torque | 1.944 / 1.936 N·m | 1.993 N·m each |
+| | power | 548.5 W (−2.6 %) | 563.4 W |
+
+The coaxial pair balances its torques with 0.71° more collective on the lower
+rotor, which works in the upper rotor's slipstream and then carries 46 % of the
+thrust (the closed form shares it equally); the pair's induced power is within
+3 % of the closed form's 1.15 × 1.2808. The tandem rotors share the thrust
+almost equally at the same collective.
+In forward flight at 20 m/s (μ 0.20, 6 revolutions, cyclic zero) the coaxial
+pair trims with the torques balanced in 4 runs (196 s): collectives
+1.04° / 1.03° (closed form 1.23°), thrust 24.60 / 24.57 N (total +0.29 %),
+torques 1.636 / 1.637 N·m (closed form 1.838 N·m each, −11 %, the blow-back of
+the zero cyclic as above), a₁ 0.76° / 0.77° (0.67°), b₁ 0.56° / 0.57°
+(−0.06°), each in its rotor's own azimuth. With the wake swept back the lower
+rotor no longer works in the upper one's slipstream, and the two rotors share
+the thrust at almost the same collective.
+
+Untrimmed hover at the closed-form collective, rotor–rotor interference (the
+reference rotor, 12 revolutions; run before the hinge motions, with the
+closed-form coning built into the blades, so the single-rotor rows are
+superseded by the trimmed ones above):
 
 | Case | DUST | Closed form | Difference |
 |---|---|---|---|
@@ -548,33 +682,33 @@ means over the last two, on 2 cores:
 | **Tandem interference factor** (κ pair / κ alone, the same isolated run) | **1.020** | **1.0175** | **+0.3 %** |
 
 Run times: single 716 s, coaxial pair 3122 s, tandem pair 1625 s, one rotor
-alone 1091 s (DUST on 2 cores; dust_pre and dust_post about a second). The
-isolated run of the coaxial and of the tandem pair is the same case (the same
-collective). The lower rotor works in the
-upper rotor's contracted wake: at the same collective it gives about half the
-upper rotor's thrust, so the closed form's equal sharing is not what an untrimmed
-pair does; the induced power of the pair against its thrust, however, matches
-Leishman's interference factor. Thrust ripple over the averaging window: 39 N
-single, 490 / 885 N upper / lower, 1102 / 571 N front / rear. The tandem rotors
-share the thrust almost equally and lose about 2 % of induced power to the
-overlap, as the momentum estimate says.
+alone 1091 s. The lower rotor at the same collective gives about half the upper
+rotor's thrust; the induced power of the pair against its thrust matches
+Leishman's interference factor. The tandem rotors lose about 2 % of induced
+power to the overlap, as the momentum estimate says.
 
-The test fixtures (`backend/tests/fixtures/dust/`, R 0.7 m, 3 blades,
-1350 rpm, spacing 0.2 R, 8 revolutions of 24 steps) are real DUST outputs of a
-small coaxial rotor: one rotor alone 24.34 N at θ₇₅ 3.21° (closed form
-24.52 N), κ 1.090; the pair 22.97 / 9.29 N, κ 1.286, interference factor 1.18.
-The coarse, short run underestimates the interference; use the defaults for
-design numbers. The counter-rotating rotor was checked against an ordinary rotor
-on its own (5 revolutions): thrust 45.514 N and torque 2.7687 N·m in both. The
-small tandem pair (separation 1.7 R, 8 revolutions of 24 steps, 127 s) gives
-22.88 / 23.14 N and an interference factor of 1.042 (closed form 1.0175).
+The test fixtures (`backend/tests/fixtures/dust/`, the small rotor, 8
+revolutions of 24 steps, 10 elements, loads and hinge moments of blade 1 cut to
+seven columns) are real DUST outputs: the coaxial pair in hover at the
+closed-form collective 3.21° with the closed-form coning on the hinge (22.97 /
+9.26 N, κ 1.286), one of its rotors alone (24.31 N against 24.52 N, κ 1.091;
+interference factor 1.18: the coarse, short run underestimates it, use the
+defaults for design numbers), and the single rotor at 20 m/s (μ 0.20) with the
+closed-form trim collective 2.61° and blow-back, cyclic zero (55.7 N against
+the closed-form 49.0 N, torque 1.67 against 2.01 N·m; hinge moment mean,
+cos, sin 7.31, −2.88, 0.04 N·m). The counter-rotating rotor was checked against
+an ordinary rotor on its own in forward flight (thrust and torque equal
+within 10⁻⁴, hinge moment within 10⁻³).
 
-Tests: `backend/tests/test_dust_rotorcraft.py` (case files, frames, polar, the
-reader on the fixtures, the runner and the workflow block with stand-in
-executables, error reporting). Real runs, skipped by default:
+Tests: `backend/tests/test_dust_rotorcraft.py` (case files, hinge motions,
+frames, continued runs, polar, harmonics, flap balance, the collective trim of
+every layout, the reader on the fixtures, the runner in hover and forward
+flight and the workflow block with stand-in executables, error reporting).
+Real runs, skipped by default:
 `NOVA_DUST=~/.local/share/nova-external/dust/0.8.2-b/bin/dust pytest
-tests/test_dust_rotorcraft.py` (short runs of the small rotor, some minutes each on 2
-cores).
+tests/test_dust_rotorcraft.py` (short runs of the small rotor, among them a
+trimmed forward flight and a torque-balanced coaxial hover; some minutes each
+on 2 cores).
 
 ### DUST–MBDyn coupling (preCICE): elastic blades in the free wake
 

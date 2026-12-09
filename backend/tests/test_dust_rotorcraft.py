@@ -587,15 +587,17 @@ def test_real_dust_single_rotor_near_the_closed_form(tmp_path):
 @REAL
 def test_real_dust_counter_rotating_rotor_is_the_same_rotor(tmp_path):
     """The upside-down frame of the counter-rotating rotor gives the loads and the hinge moment of the ordinary rotor, in
-    forward flight with flapping and cyclic too (equal to 1e-6 on the qualification build)."""
+    forward flight with flapping and cyclic too. In forward flight the vortex-particle wake (fast multipole octree,
+    particle box) is not exactly mirror-symmetric, so the two agree to about 4e-4 on the qualification build, not to
+    round-off; a frame or sign error would show as a difference of order one."""
     short = dict(revolutions=5, average_revolutions=1, speed_m_s=FIXTURE_SPEED, flapping_deg=(1.0, -1.5, 0.5), cyclic_deg=(0.3, -1.0))
     ordinary = run_real(tmp_path / 'a', 'single', FIXTURE_HEAD, FIXTURE_MASS, **short)['rotors'][0]
     with patch.object(dust_rotorcraft, 'rotor_centres', lambda *a: [(np.zeros(3), -1)]):
         inverted = run_real(tmp_path / 'b', 'single', FIXTURE_HEAD, FIXTURE_MASS, **short)['rotors'][0]
     assert inverted['sign'] == -1
-    assert inverted['thrust_n'] == pytest.approx(ordinary['thrust_n'], rel=1e-4)
-    assert inverted['torque_nm'] == pytest.approx(ordinary['torque_nm'], rel=1e-4) and inverted['torque_nm'] > 0
-    assert inverted['flap_moment_nm'] == pytest.approx(ordinary['flap_moment_nm'], rel=1e-3, abs=1e-3 * ordinary['flap_moment_nm'][0])
+    assert inverted['thrust_n'] == pytest.approx(ordinary['thrust_n'], rel=2e-3)
+    assert inverted['torque_nm'] == pytest.approx(ordinary['torque_nm'], rel=2e-3) and inverted['torque_nm'] > 0
+    assert inverted['flap_moment_nm'] == pytest.approx(ordinary['flap_moment_nm'], rel=5e-3, abs=5e-3 * ordinary['flap_moment_nm'][0])
 
 
 @REAL
