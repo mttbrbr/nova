@@ -24,7 +24,7 @@ import database
 from nova.adapters.base import AdapterConfiguration, AdapterError, execute_adapter
 from nova.adapters.dust_mbdyn import DustMbdynAdapter
 from nova.adapters.registry import descriptors
-from nova.application import dust_mbdyn_rotor, mbdyn_rotor
+from nova.application import mbdyn_rotor
 from nova.blocks import rotorcraft
 from nova.infrastructure import library
 from nova.physics import dust_mbdyn, helicopter, mbdyn_case
