@@ -325,6 +325,41 @@ type-specific sections (propeller design, structure, control…); a Gazebo link 
 - Next: panel method for thickness and cavitation buckets; effective wake; Holtrop–Mennen once its
   source is available; further validation against public open-water data with clear sources.
 
+## Rotorcraft and helicopters (MBDyn, DUST)
+
+Done (December 2026): closed-form rotor head with full articulation, forward-flight trim, PID/LQR flight control;
+MBDyn check with collective trim, flap stops, tail rotor, elastic blades (beam elements, Southwell fan plot);
+DUST free wake for single, coaxial and tandem heads, trimmed in hover and forward flight; elastic blades in the
+DUST wake through the DUST–MBDyn preCICE coupling (hover). Verification tables in `docs/EXTERNAL_INTEGRATIONS.md`.
+
+### Next
+
+- DUST–MBDyn coupling in forward flight and with the collective trim (today hover only, collective from the closed form).
+- Implicit coupling (preCICE IQN or Aitken) to remove the ~3 % thrust ripple of the explicit scheme.
+- Coaxial trim with torque balance of the two rotors in DUST; separate the interference from the isolated rotors.
+- Elastic blades: chordwise offsets of elastic axis, centre of mass and aerodynamic centre; structural twist and
+  coupling; non-uniform mass and stiffness; pitch-link flexibility; elastic blades on a teetering hub.
+- Lag and torsion frequencies of small rotors in the MBDyn extraction (modes above 24/rev are not measured).
+- Unsteady airfoil aerodynamics (dynamic stall) in MBDyn and DUST.
+- Flight control: rotor-speed dynamics, ground effect, vortex-ring state; wider default PID margins on large rotors.
+- Fuselage drag and shaft tilt in the DUST forward trim; trimmed cyclic from DUST itself.
+- Shorter DUST runs (coarser wake options, restart from a previous wake) so a check takes minutes, not tens of minutes.
+
+## Drones
+
+### Next
+
+- Gazebo/PX4 software-in-the-loop from the exported SDF.
+- Battery trade study with real pack catalogues (cited, licence-compliant data only) and temperature effects.
+- Mass and balance: payload drop and fuel/battery shift during the mission; CG envelope chart.
+- Mission planner: segments (climb, cruise, loiter, hover) with energy per segment and reserve.
+
+## Interface
+
+- Information density: the Dynamics view (board M: view tabs, signal chips with stacked strips, foldable sheet,
+  "at a glance" panel) — mockup approved pending.
+- Scimitar sweep and winglet-like canted tips: geometry, mesh and solver treatment together.
+
 ### Next
 
 - Qualify the external runs: CalculiX shell modes against the beam, DUST against BEMT/OpenFAST, a real
